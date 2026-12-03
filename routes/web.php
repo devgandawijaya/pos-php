@@ -9,6 +9,7 @@ use App\Http\Controllers\PosController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PromotionController;
 use App\Http\Controllers\PurchaseOrderController;
+use App\Http\Controllers\QrisManagementController;
 use App\Http\Controllers\RefundController;
 use App\Http\Controllers\RegisterSettingController;
 use App\Http\Controllers\ShiftController;
@@ -81,6 +82,9 @@ Route::middleware(['auth'])->group(function () {
     // Phase 4: Core POS Engine
     Route::get('/pos', [PosController::class, 'terminal'])->name('pos.terminal');
     Route::post('/pos/checkout', [PosController::class, 'checkout'])->middleware('throttle:pos-checkout')->name('pos.checkout');
+    Route::post('/pos/qris/charge', [PosController::class, 'createQrisCharge'])->middleware('throttle:pos-checkout')->name('pos.qris.charge');
+    Route::get('/pos/qris/status/{referenceId}', [PosController::class, 'qrisStatus'])->name('pos.qris.status');
+    Route::post('/pos/qris/simulate-pay/{referenceId}', [PosController::class, 'simulateDynamicQrisPay'])->name('pos.qris.simulate');
     Route::post('/pos/hold', [PosController::class, 'hold'])->name('pos.hold');
     Route::post('/pos/resume/{id}', [PosController::class, 'resume'])->name('pos.resume');
     Route::delete('/pos/held/{id}', [PosController::class, 'destroyHeld'])->name('pos.held.destroy');
@@ -128,6 +132,19 @@ Route::middleware(['auth'])->group(function () {
     Route::middleware('role:owner,company-admin,store-manager')->group(function () {
         Route::get('/settings/registers', [RegisterSettingController::class, 'index'])->name('settings.registers.index');
         Route::put('/settings/registers/{register}', [RegisterSettingController::class, 'update'])->name('settings.registers.update');
+
+        // QRIS Payment Management
+        Route::prefix('qris')->name('qris.')->group(function () {
+            Route::get('/', [QrisManagementController::class, 'index'])->name('index');
+            Route::post('/onboarding', [QrisManagementController::class, 'submitOnboarding'])->name('onboarding');
+            Route::post('/{merchant}/sandbox-activate', [QrisManagementController::class, 'sandboxActivate'])->name('sandbox-activate');
+            Route::put('/bank-account', [QrisManagementController::class, 'updateBank'])->name('bank.update');
+            Route::post('/settlements', [QrisManagementController::class, 'requestSettlement'])->name('settlements.store');
+            Route::get('/download/png', [QrisManagementController::class, 'downloadPng'])->name('download.png');
+            Route::get('/download/pdf', [QrisManagementController::class, 'downloadPosterPdf'])->name('download.pdf');
+            Route::post('/transactions/{transaction}/inquire', [QrisManagementController::class, 'inquire'])->name('transactions.inquire');
+            Route::post('/simulate-static', [QrisManagementController::class, 'simulateStaticPayment'])->name('simulate-static');
+        });
     });
 
     Route::middleware('role:owner,company-admin')->group(function () {
@@ -142,5 +159,6 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/tenants/switch', [TenantManagementController::class, 'switchTenant'])->name('tenants.switch');
         Route::post('/tenants/{tenant}/plan', [TenantManagementController::class, 'updatePlan'])->name('tenants.plan');
         Route::post('/tenants/{tenant}/status', [TenantManagementController::class, 'updateStatus'])->name('tenants.status');
+        Route::post('/qris-merchants/{merchant}/verify', [QrisManagementController::class, 'verifyMerchant'])->name('qris.verify');
     });
 });

@@ -31,6 +31,10 @@ class RefundService
             throw new DomainException("Faktur pesanan #{$order->order_number} sudah sepenuhnya direfund sebelumnya.");
         }
 
+        if (in_array($order->status, ['pending_payment', 'cancelled', 'expired'], true)) {
+            throw new DomainException("Faktur pesanan #{$order->order_number} belum dibayar atau sudah dibatalkan sehingga tidak dapat direfund.");
+        }
+
         $itemsData = $data['items'] ?? [];
         if (empty($itemsData)) {
             throw new DomainException('Pilih minimal satu barang untuk proses refund atau retur.');

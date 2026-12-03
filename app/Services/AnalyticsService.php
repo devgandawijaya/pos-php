@@ -98,7 +98,7 @@ class AnalyticsService
         $currentAgg = DB::table('orders')
             ->where('tenant_id', $tenantId)
             ->whereBetween('created_at', [$startDate, $endDate])
-            ->where('status', '!=', 'cancelled')
+            ->whereNotIn('status', ['cancelled', 'pending_payment', 'expired'])
             ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
             ->selectRaw('COUNT(*) as total_orders, COALESCE(SUM(subtotal), 0) as gross_sales, COALESCE(SUM(discount_amount), 0) as total_discounts, COALESCE(SUM(total_amount), 0) as net_sales')
             ->first();
@@ -115,7 +115,7 @@ class AnalyticsService
                 ->join('orders', 'order_items.order_id', '=', 'orders.id')
                 ->where('orders.tenant_id', $tenantId)
                 ->whereBetween('orders.created_at', [$startDate, $endDate])
-                ->where('orders.status', '!=', 'cancelled')
+                ->whereNotIn('orders.status', ['cancelled', 'pending_payment', 'expired'])
                 ->when($storeId, fn ($q) => $q->where('orders.store_id', $storeId))
                 ->selectRaw('COALESCE(SUM(order_items.quantity * order_items.unit_cost), 0) as total_cogs')
                 ->value('total_cogs') ?? 0);
@@ -144,7 +144,7 @@ class AnalyticsService
             $prevAgg = DB::table('orders')
                 ->where('tenant_id', $tenantId)
                 ->whereBetween('created_at', [$prevStartDate, $prevEndDate])
-                ->where('status', '!=', 'cancelled')
+                ->whereNotIn('status', ['cancelled', 'pending_payment', 'expired'])
                 ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
                 ->selectRaw('COUNT(*) as total_orders, COALESCE(SUM(total_amount), 0) as net_sales')
                 ->first();
@@ -158,7 +158,7 @@ class AnalyticsService
                     ->join('orders', 'order_items.order_id', '=', 'orders.id')
                     ->where('orders.tenant_id', $tenantId)
                     ->whereBetween('orders.created_at', [$prevStartDate, $prevEndDate])
-                    ->where('orders.status', '!=', 'cancelled')
+                    ->whereNotIn('orders.status', ['cancelled', 'pending_payment', 'expired'])
                     ->when($storeId, fn ($q) => $q->where('orders.store_id', $storeId))
                     ->selectRaw('COALESCE(SUM(order_items.quantity * order_items.unit_cost), 0) as total_cogs')
                     ->value('total_cogs') ?? 0);
@@ -203,7 +203,7 @@ class AnalyticsService
         $dailyOrders = DB::table('orders')
             ->where('tenant_id', $tenantId)
             ->whereBetween('created_at', [$startDate, $endDate])
-            ->where('status', '!=', 'cancelled')
+            ->whereNotIn('status', ['cancelled', 'pending_payment', 'expired'])
             ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
             ->selectRaw('DATE(created_at) as day, COALESCE(SUM(total_amount), 0) as sales, COUNT(*) as orders')
             ->groupByRaw('DATE(created_at)')
@@ -214,7 +214,7 @@ class AnalyticsService
             ->join('orders', 'order_items.order_id', '=', 'orders.id')
             ->where('orders.tenant_id', $tenantId)
             ->whereBetween('orders.created_at', [$startDate, $endDate])
-            ->where('orders.status', '!=', 'cancelled')
+            ->whereNotIn('orders.status', ['cancelled', 'pending_payment', 'expired'])
             ->when($storeId, fn ($q) => $q->where('orders.store_id', $storeId))
             ->selectRaw('DATE(orders.created_at) as day, COALESCE(SUM(order_items.quantity * order_items.unit_cost), 0) as cogs')
             ->groupByRaw('DATE(orders.created_at)')
@@ -258,7 +258,7 @@ class AnalyticsService
             ->join('orders', 'order_items.order_id', '=', 'orders.id')
             ->where('orders.tenant_id', $tenantId)
             ->whereBetween('orders.created_at', [$startDate, $endDate])
-            ->where('orders.status', '!=', 'cancelled')
+            ->whereNotIn('orders.status', ['cancelled', 'pending_payment', 'expired'])
             ->when($storeId, fn ($q) => $q->where('orders.store_id', $storeId))
             ->select(
                 'order_items.product_id',
@@ -304,7 +304,7 @@ class AnalyticsService
             ->join('orders', 'order_payments.order_id', '=', 'orders.id')
             ->where('orders.tenant_id', $tenantId)
             ->whereBetween('orders.created_at', [$startDate, $endDate])
-            ->where('orders.status', '!=', 'cancelled')
+            ->whereNotIn('orders.status', ['cancelled', 'pending_payment', 'expired'])
             ->when($storeId, fn ($q) => $q->where('orders.store_id', $storeId))
             ->select(
                 'order_payments.payment_method',
@@ -363,7 +363,7 @@ class AnalyticsService
         $salesByStore = DB::table('orders')
             ->where('tenant_id', $tenantId)
             ->whereBetween('created_at', [$startDate, $endDate])
-            ->where('status', '!=', 'cancelled')
+            ->whereNotIn('status', ['cancelled', 'pending_payment', 'expired'])
             ->selectRaw('store_id, COALESCE(SUM(total_amount), 0) as total_sales, COUNT(*) as orders_count')
             ->groupBy('store_id')
             ->get()
@@ -373,7 +373,7 @@ class AnalyticsService
             ->join('orders', 'order_items.order_id', '=', 'orders.id')
             ->where('orders.tenant_id', $tenantId)
             ->whereBetween('orders.created_at', [$startDate, $endDate])
-            ->where('orders.status', '!=', 'cancelled')
+            ->whereNotIn('orders.status', ['cancelled', 'pending_payment', 'expired'])
             ->selectRaw('orders.store_id, COALESCE(SUM(order_items.quantity * order_items.unit_cost), 0) as total_cogs')
             ->groupBy('orders.store_id')
             ->get()
@@ -413,7 +413,7 @@ class AnalyticsService
         $hourlyRows = DB::table('orders')
             ->where('tenant_id', $tenantId)
             ->whereBetween('created_at', [$startDate, $endDate])
-            ->where('status', '!=', 'cancelled')
+            ->whereNotIn('status', ['cancelled', 'pending_payment', 'expired'])
             ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
             ->selectRaw('CAST(EXTRACT(HOUR FROM created_at) AS INTEGER) as hour, COALESCE(SUM(total_amount), 0) as sales, COUNT(*) as orders')
             ->groupByRaw('CAST(EXTRACT(HOUR FROM created_at) AS INTEGER)')

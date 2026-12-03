@@ -7,15 +7,20 @@ use App\Models\HeldOrder;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductCategory;
+use App\Models\QrisTransaction;
 use App\Models\Register;
 use App\Models\StockBalance;
 use App\Models\Store;
+use App\Models\StoreQrisMerchant;
 use App\Models\Warehouse;
 use App\Services\PosCheckoutService;
+use App\Services\Qris\QrisPaymentService;
+use App\Services\Qris\QrisWebhookService;
 use App\Services\ShiftService;
 use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -125,6 +130,12 @@ class PosController extends Controller
             }
         }
 
+        $qrisMerchant = $store
+            ? StoreQrisMerchant::where('store_id', $store->id)
+                ->select('id', 'store_id', 'merchant_name', 'merchant_city', 'nmid', 'status', 'mdr_rate')
+                ->first()
+            : null;
+
         return Inertia::render('Pos/Terminal', [
             'store' => $store,
             'register' => $register,
@@ -135,6 +146,8 @@ class PosController extends Controller
             'categories' => $categories,
             'customers' => $customers,
             'heldOrders' => $heldOrders,
+            'qrisMerchant' => $qrisMerchant,
+            'isMockQris' => config('services.qris.driver', 'mock') === 'mock',
         ]);
     }
 
@@ -144,37 +157,7 @@ class PosController extends Controller
     public function checkout(Request $request, PosCheckoutService $checkoutService): JsonResponse
     {
         $user = $request->user();
-        $tenantId = $user->tenant_id;
-
-        $validated = $request->validate([
-            'store_id' => ['required', 'uuid', Rule::exists('stores', 'id')->where('tenant_id', $tenantId)],
-            'register_id' => ['nullable', 'uuid', Rule::exists('registers', 'id')->where('tenant_id', $tenantId)],
-            'shift_id' => ['nullable', 'uuid', Rule::exists('shifts', 'id')->where('tenant_id', $tenantId)],
-            'customer_id' => ['nullable', 'uuid', Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
-            'coupon_code' => ['nullable', 'string', 'max:50'],
-            'payment_method' => ['nullable', 'string', 'in:cash,qris,debit,credit,transfer,split'],
-            'paid_amount' => ['nullable', 'numeric', 'min:0'],
-            'payment_reference' => ['nullable', 'string', 'max:100'],
-            'reference_number' => ['nullable', 'string', 'max:100'],
-            'gateway_transaction_id' => ['nullable', 'string', 'max:100'],
-            'approval_code' => ['nullable', 'string', 'max:50'],
-            'payments' => ['nullable', 'array'],
-            'payments.*.payment_method' => ['required_with:payments', 'string', 'in:cash,qris,debit,credit,transfer'],
-            'payments.*.amount' => ['required_with:payments', 'numeric', 'min:0.01'],
-            'payments.*.paid_amount' => ['nullable', 'numeric', 'min:0'],
-            'payments.*.reference_number' => ['nullable', 'string', 'max:100'],
-            'payments.*.gateway_transaction_id' => ['nullable', 'string', 'max:100'],
-            'payments.*.approval_code' => ['nullable', 'string', 'max:50'],
-            'discount_amount' => ['nullable', 'numeric', 'min:0'],
-            'service_charge' => ['nullable', 'numeric', 'min:0'],
-            'notes' => ['nullable', 'string', 'max:500'],
-            'idempotency_key' => ['nullable', 'string', 'max:100'],
-            'items' => ['required', 'array', 'min:1'],
-            'items.*.product_id' => ['required', 'uuid', Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
-            'items.*.quantity' => ['required', 'numeric', 'min:0.01'],
-            'items.*.discount_amount' => ['nullable', 'numeric', 'min:0'],
-            'items.*.notes' => ['nullable', 'string', 'max:255'],
-        ]);
+        $validated = $this->validateCheckoutPayload($request);
 
         if (! $user->canAccessStore($validated['store_id'])) {
             return response()->json([
@@ -204,6 +187,155 @@ class PosController extends Controller
                 'message' => $e->getMessage(),
             ], 422);
         }
+    }
+
+    /**
+     * Create a pending POS order + Dynamic QRIS payload for cashier QR display.
+     */
+    public function createQrisCharge(
+        Request $request,
+        PosCheckoutService $checkoutService,
+        QrisPaymentService $qrisService
+    ): JsonResponse {
+        $user = $request->user();
+        $validated = $this->validateCheckoutPayload($request);
+
+        if (! $user->canAccessStore($validated['store_id'])) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Anda tidak memiliki akses ke toko ini.',
+            ], 403);
+        }
+
+        try {
+            $merchant = StoreQrisMerchant::where('store_id', $validated['store_id'])->first();
+            if (! $merchant || $merchant->status !== 'active') {
+                throw new DomainException('Toko ini belum memiliki QRIS Merchant aktif. Aktifkan terlebih dahulu di menu Manajemen QRIS.');
+            }
+
+            $order = $checkoutService->createPendingQrisOrder(
+                data: $validated,
+                idempotencyKey: $validated['idempotency_key'] ?? null
+            );
+
+            $qrisTx = $order->qrisTransaction ?: $qrisService->createDynamicQrisForOrder($order, $merchant);
+            $qrSvgDataUri = $qrisService->renderQrSvgDataUri($qrisTx->qr_payload);
+
+            return response()->json([
+                'status' => 'success',
+                'order' => $order,
+                'qris_transaction' => $qrisTx,
+                'qr_svg_data_uri' => $qrSvgDataUri,
+                'merchant' => [
+                    'merchant_name' => $merchant->merchant_name,
+                    'nmid' => $merchant->nmid,
+                ],
+            ]);
+        } catch (DomainException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+    }
+
+    /**
+     * Poll real-time Dynamic QRIS payment status from POS Terminal.
+     */
+    public function qrisStatus(Request $request, string $referenceId, QrisPaymentService $qrisService): JsonResponse
+    {
+        $user = $request->user();
+        $tx = QrisTransaction::where('tenant_id', $user->tenant_id)
+            ->where('reference_id', $referenceId)
+            ->firstOrFail();
+
+        if (! $user->canAccessStore($tx->store_id)) {
+            abort(403, 'Anda tidak memiliki akses ke toko ini.');
+        }
+
+        $updated = $qrisService->inquireTransaction($tx);
+        $order = $updated->order?->load(['items.product', 'payments', 'customer', 'store', 'cashier']);
+
+        return response()->json([
+            'status' => 'success',
+            'qris_status' => $updated->status,
+            'qris_transaction' => $updated,
+            'order' => $order,
+        ]);
+    }
+
+    /**
+     * Sandbox helper for cashier screen: trigger mock webhook settlement on a pending Dynamic QRIS.
+     */
+    public function simulateDynamicQrisPay(
+        Request $request,
+        string $referenceId,
+        QrisWebhookService $webhookService
+    ): JsonResponse {
+        if (config('services.qris.driver', 'mock') !== 'mock') {
+            abort(403, 'Simulasi pembayaran QRIS hanya tersedia pada mode sandbox.');
+        }
+
+        $user = $request->user();
+        $tx = QrisTransaction::where('tenant_id', $user->tenant_id)
+            ->where('reference_id', $referenceId)
+            ->firstOrFail();
+
+        if (! $user->canAccessStore($tx->store_id)) {
+            abort(403, 'Anda tidak memiliki akses ke toko ini.');
+        }
+
+        $issuer = (string) ($request->input('issuer_name') ?: 'GoPay');
+
+        $result = $webhookService->processWebhookPayload([
+            'provider' => 'mock',
+            'event_id' => 'SIM-DYN-'.Str::uuid(),
+            'event_type' => 'qris.dynamic.payment',
+            'reference_id' => $tx->reference_id,
+            'amount' => (float) $tx->gross_amount,
+            'status' => 'paid',
+            'issuer_name' => $issuer,
+        ]);
+
+        return response()->json([
+            'status' => 'success',
+            'result' => $result,
+        ]);
+    }
+
+    private function validateCheckoutPayload(Request $request): array
+    {
+        $tenantId = $request->user()->tenant_id;
+
+        return $request->validate([
+            'store_id' => ['required', 'uuid', Rule::exists('stores', 'id')->where('tenant_id', $tenantId)],
+            'register_id' => ['nullable', 'uuid', Rule::exists('registers', 'id')->where('tenant_id', $tenantId)],
+            'shift_id' => ['nullable', 'uuid', Rule::exists('shifts', 'id')->where('tenant_id', $tenantId)],
+            'customer_id' => ['nullable', 'uuid', Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
+            'coupon_code' => ['nullable', 'string', 'max:50'],
+            'payment_method' => ['nullable', 'string', 'in:cash,qris,debit,credit,transfer,split'],
+            'paid_amount' => ['nullable', 'numeric', 'min:0'],
+            'payment_reference' => ['nullable', 'string', 'max:100'],
+            'reference_number' => ['nullable', 'string', 'max:100'],
+            'gateway_transaction_id' => ['nullable', 'string', 'max:100'],
+            'approval_code' => ['nullable', 'string', 'max:50'],
+            'payments' => ['nullable', 'array'],
+            'payments.*.payment_method' => ['required_with:payments', 'string', 'in:cash,qris,debit,credit,transfer'],
+            'payments.*.amount' => ['required_with:payments', 'numeric', 'min:0.01'],
+            'payments.*.paid_amount' => ['nullable', 'numeric', 'min:0'],
+            'payments.*.reference_number' => ['nullable', 'string', 'max:100'],
+            'payments.*.gateway_transaction_id' => ['nullable', 'string', 'max:100'],
+            'payments.*.approval_code' => ['nullable', 'string', 'max:50'],
+            'discount_amount' => ['nullable', 'numeric', 'min:0'],
+            'service_charge' => ['nullable', 'numeric', 'min:0'],
+            'notes' => ['nullable', 'string', 'max:500'],
+            'idempotency_key' => ['nullable', 'string', 'max:100'],
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.product_id' => ['required', 'uuid', Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
+            'items.*.quantity' => ['required', 'numeric', 'min:0.01'],
+            'items.*.discount_amount' => ['nullable', 'numeric', 'min:0'],
+            'items.*.notes' => ['nullable', 'string', 'max:255'],
+        ]);
     }
 
     /**

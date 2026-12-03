@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Store extends Model
@@ -46,5 +47,20 @@ class Store extends Model
         return $this->belongsToMany(User::class, 'user_store_access')
             ->withPivot('is_default')
             ->withTimestamps();
+    }
+
+    public function qrisMerchant(): HasOne
+    {
+        return $this->hasOne(StoreQrisMerchant::class);
+    }
+
+    public function qrisTransactions(): HasMany
+    {
+        return $this->hasMany(QrisTransaction::class);
+    }
+
+    public function settlements(): HasMany
+    {
+        return $this->hasMany(StoreSettlement::class);
     }
 }

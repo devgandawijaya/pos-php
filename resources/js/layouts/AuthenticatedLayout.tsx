@@ -27,6 +27,7 @@ import {
     UserCog,
     Printer,
     ExternalLink,
+    QrCode,
 } from 'lucide-react';
 import { PageProps } from '@/types';
 
@@ -348,13 +349,22 @@ export default function AuthenticatedLayout({ children }: PropsWithChildren) {
                             )}
 
                             {canManageCatalog && (
-                                <Link
-                                    href="/settings/registers"
-                                    className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
-                                >
-                                    <Printer className="w-4 h-4 text-emerald-400" />
-                                    <span>Mesin Kasir & Struk</span>
-                                </Link>
+                                <>
+                                    <Link
+                                        href="/qris"
+                                        className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
+                                    >
+                                        <QrCode className="w-4 h-4 text-rose-400" />
+                                        <span>Manajemen QRIS</span>
+                                    </Link>
+                                    <Link
+                                        href="/settings/registers"
+                                        className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
+                                    >
+                                        <Printer className="w-4 h-4 text-emerald-400" />
+                                        <span>Mesin Kasir & Struk</span>
+                                    </Link>
+                                </>
                             )}
                         </>
                     )}

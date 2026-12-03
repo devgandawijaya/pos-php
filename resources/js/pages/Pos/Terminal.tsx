@@ -119,9 +119,19 @@ interface Props {
     categories: CategoryOption[];
     customers: CustomerOption[];
     heldOrders: HeldOrderOption[];
+    qrisMerchant?: {
+        id: string;
+        store_id: string;
+        merchant_name: string;
+        merchant_city: string;
+        nmid: string;
+        status: string;
+        mdr_rate: string | number;
+    } | null;
+    isMockQris?: boolean;
 }
 
-export default function PosTerminal({ store, register, warehouse, activeShift: initialActiveShift, shiftSummary: initialShiftSummary, catalog, categories, customers, heldOrders: initialHeldOrders }: Props) {
+export default function PosTerminal({ store, register, warehouse, activeShift: initialActiveShift, shiftSummary: initialShiftSummary, catalog, categories, customers, heldOrders: initialHeldOrders, qrisMerchant, isMockQris }: Props) {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedCategory, setSelectedCategory] = useState<string>('all');
     const [cart, setCart] = useState<CartItem[]>([]);
@@ -169,6 +179,21 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
     const [paymentReference, setPaymentReference] = useState('');
     const [processingCheckout, setProcessingCheckout] = useState(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+    // Dynamic QRIS Checkout State
+    const [qrisMode, setQrisMode] = useState<'dynamic' | 'manual'>(
+        qrisMerchant?.status === 'active' ? 'dynamic' : 'manual'
+    );
+    const [qrisSession, setQrisSession] = useState<{
+        reference_id: string;
+        qr_svg_data_uri: string;
+        gross_amount: number;
+        expires_at: string;
+        merchant_name: string;
+        nmid: string;
+        status: string;
+    } | null>(null);
+    const [checkingQrisStatus, setCheckingQrisStatus] = useState(false);
 
     // Coupon & Promotion State
     const [couponInput, setCouponInput] = useState('');
@@ -420,11 +445,80 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
     const openPaymentModal = () => {
         setPaidAmount(grandTotal);
         setIsSplitPayment(false);
+        setQrisSession(null);
+        setErrorMessage(null);
+        setQrisMode(qrisMerchant?.status === 'active' ? 'dynamic' : 'manual');
         setSplitRows([
             { id: '1', payment_method: 'cash', amount: Math.floor(grandTotal / 2), paid_amount: Math.floor(grandTotal / 2), reference_number: '' },
             { id: '2', payment_method: 'qris', amount: Math.ceil(grandTotal / 2), paid_amount: Math.ceil(grandTotal / 2), reference_number: '' },
         ]);
         setPaymentModalOpen(true);
+    };
+
+    const completeOrderFromResponse = (orderObj: any) => {
+        setCompletedOrder(orderObj);
+        setPaymentModalOpen(false);
+        setQrisSession(null);
+        setReceiptModalOpen(true);
+        setCart([]);
+        setTransactionDiscount(0);
+        setAppliedCoupon(null);
+        setCouponInput('');
+        setCouponMessage(null);
+        setPaymentReference('');
+        refreshActiveShift();
+        router.reload({ only: ['catalog', 'heldOrders'] });
+        if (register?.auto_print) {
+            setTimeout(() => {
+                window.print();
+            }, 400);
+        }
+    };
+
+    const pollQrisPaymentStatus = async (referenceId: string) => {
+        try {
+            const res = await fetch(`/pos/qris/status/${referenceId}`, {
+                headers: { Accept: 'application/json' },
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data.qris_status === 'paid' && data.order) {
+                completeOrderFromResponse(data.order);
+            } else if (data.qris_status === 'expired' || data.qris_status === 'failed') {
+                setQrisSession((prev) => (prev ? { ...prev, status: data.qris_status } : null));
+                setErrorMessage('QRIS dinamis kedaluwarsa atau gagal. Silakan buat kode QR baru.');
+            }
+        } catch {
+            // Transient poll errors are ignored cleanly
+        }
+    };
+
+    useEffect(() => {
+        if (!paymentModalOpen || !qrisSession || qrisSession.status !== 'pending') {
+            return;
+        }
+        const timer = setInterval(() => {
+            pollQrisPaymentStatus(qrisSession.reference_id);
+        }, 2500);
+
+        return () => clearInterval(timer);
+    }, [paymentModalOpen, qrisSession]);
+
+    const handleSimulateQrisPay = async () => {
+        if (!qrisSession) return;
+        setCheckingQrisStatus(true);
+        try {
+            const res = await fetch(`/pos/qris/simulate-pay/${qrisSession.reference_id}`, {
+                method: 'POST',
+                headers: jsonHeaders(),
+                body: JSON.stringify({ issuer_name: 'GoPay' }),
+            });
+            if (res.ok) {
+                await pollQrisPaymentStatus(qrisSession.reference_id);
+            }
+        } finally {
+            setCheckingQrisStatus(false);
+        }
     };
 
     const handleQuickCash = (amount: number) => {
@@ -618,6 +712,31 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
         }
 
         try {
+            // Dynamic QRIS mode creates pending order + scannable QR code & waits for webhook settlement
+            if (!isSplitPayment && paymentMethod === 'qris' && qrisMode === 'dynamic') {
+                const res = await fetch('/pos/qris/charge', {
+                    method: 'POST',
+                    headers: jsonHeaders(),
+                    body: JSON.stringify(checkoutPayload),
+                });
+                const result = await res.json();
+                if (!res.ok || result.status !== 'success') {
+                    const firstFieldError = result?.errors ? Object.values(result.errors).flat()[0] : null;
+                    throw new Error((firstFieldError as string) || result.message || 'Gagal membuat kode QRIS Dinamis.');
+                }
+
+                setQrisSession({
+                    reference_id: result.qris_transaction.reference_id,
+                    qr_svg_data_uri: result.qr_svg_data_uri,
+                    gross_amount: Number(result.qris_transaction.gross_amount),
+                    expires_at: result.qris_transaction.expires_at,
+                    merchant_name: result.merchant?.merchant_name || store.name,
+                    nmid: result.merchant?.nmid || '',
+                    status: 'pending',
+                });
+                return;
+            }
+
             const res = await fetch('/pos/checkout', {
                 method: 'POST',
                 headers: jsonHeaders(),
@@ -636,22 +755,7 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
                 throw new Error((firstFieldError as string) || result.message || 'Gagal memproses transaksi kasir.');
             }
 
-            // Success
-            setCompletedOrder(result.order);
-            setPaymentModalOpen(false);
-            setReceiptModalOpen(true);
-            setCart([]);
-            setTransactionDiscount(0);
-            setAppliedCoupon(null);
-            setCouponInput('');
-            setCouponMessage(null);
-            refreshActiveShift();
-            router.reload({ only: ['catalog', 'heldOrders'] });
-            if (register?.auto_print) {
-                setTimeout(() => {
-                    window.print();
-                }, 400);
-            }
+            completeOrderFromResponse(result.order);
         } catch (err: any) {
             setErrorMessage(err.message || 'Terjadi kesalahan sistem saat transaksi.');
         } finally {
@@ -1425,6 +1529,106 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
                                                 </span>
                                             </div>
                                         </div>
+                                    ) : paymentMethod === 'qris' ? (
+                                        <div className="space-y-3">
+                                            {qrisMerchant?.status === 'active' ? (
+                                                <div className="grid grid-cols-2 gap-2 p-1 bg-slate-900 rounded-xl border border-slate-700">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { setQrisMode('dynamic'); setQrisSession(null); }}
+                                                        className={`py-1.5 rounded-lg text-xs font-bold transition-all ${
+                                                            qrisMode === 'dynamic'
+                                                                ? 'bg-rose-600 text-white'
+                                                                : 'text-slate-400 hover:text-white'
+                                                        }`}
+                                                    >
+                                                        QRIS Dinamis (Otomatis)
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { setQrisMode('manual'); setQrisSession(null); }}
+                                                        className={`py-1.5 rounded-lg text-xs font-bold transition-all ${
+                                                            qrisMode === 'manual'
+                                                                ? 'bg-blue-600 text-white'
+                                                                : 'text-slate-400 hover:text-white'
+                                                        }`}
+                                                    >
+                                                        Input Manual / EDC
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-center justify-between gap-2">
+                                                    <span>QRIS Toko belum aktif. Gunakan input manual atau aktifkan QRIS Dinamis.</span>
+                                                    <Link href="/qris" className="text-amber-300 underline font-bold shrink-0">
+                                                        Kelola QRIS
+                                                    </Link>
+                                                </div>
+                                            )}
+
+                                            {qrisMode === 'dynamic' && qrisMerchant?.status === 'active' ? (
+                                                qrisSession ? (
+                                                    <div className="p-4 bg-white text-slate-900 rounded-2xl border-2 border-slate-200 text-center space-y-2">
+                                                        <div className="text-xs font-black uppercase text-red-600 tracking-wider">
+                                                            QRIS DINAMIS &bull; {qrisSession.merchant_name}
+                                                        </div>
+                                                        <div className="text-[11px] font-mono text-slate-500">
+                                                            NMID: {qrisSession.nmid}
+                                                        </div>
+                                                        <img
+                                                            src={qrisSession.qr_svg_data_uri}
+                                                            alt="Dynamic QRIS"
+                                                            className="w-44 h-44 mx-auto border border-slate-200 rounded-xl p-1"
+                                                        />
+                                                        <div className="text-lg font-black font-mono text-slate-900">
+                                                            {formatCurrency(qrisSession.gross_amount)}
+                                                        </div>
+                                                        <div className="text-[10px] font-mono text-slate-500">
+                                                            Ref: {qrisSession.reference_id}
+                                                        </div>
+                                                        <div className="flex items-center justify-center gap-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg py-1.5 px-3 font-semibold">
+                                                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                                            <span>Menunggu pembayaran QRIS masuk...</span>
+                                                        </div>
+                                                        <div className="flex items-center justify-center gap-2 pt-1">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => pollQrisPaymentStatus(qrisSession.reference_id)}
+                                                                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold"
+                                                            >
+                                                                Cek Status Sekarang
+                                                            </button>
+                                                            {isMockQris && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={handleSimulateQrisPay}
+                                                                    disabled={checkingQrisStatus}
+                                                                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                                                                >
+                                                                    {checkingQrisStatus ? 'Memproses...' : 'Simulasi Bayar (Sandbox)'}
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <div className="p-3 bg-slate-900/70 rounded-xl border border-slate-700 text-xs text-slate-300">
+                                                        Klik tombol <strong>Buat Kode QRIS Dinamis</strong> di bawah untuk menghasilkan QR khusus transaksi sebesar <strong>{formatCurrency(grandTotal)}</strong>. Struk otomatis terbuka setelah webhook masuk.
+                                                    </div>
+                                                )
+                                            ) : (
+                                                <div>
+                                                    <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1">
+                                                        No. Referensi / Approval Code QRIS Manual (Opsional)
+                                                    </label>
+                                                    <input
+                                                        type="text"
+                                                        value={paymentReference}
+                                                        onChange={(e) => setPaymentReference(e.target.value)}
+                                                        placeholder="Contoh: QRIS-88129302"
+                                                        className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                                                    />
+                                                </div>
+                                            )}
+                                        </div>
                                     ) : (
                                         <div>
                                             <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1">
@@ -1576,23 +1780,29 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
                             <div className="pt-2 flex items-center justify-end gap-3">
                                 <button
                                     type="button"
-                                    onClick={() => setPaymentModalOpen(false)}
+                                    onClick={() => { setPaymentModalOpen(false); setQrisSession(null); }}
                                     className="px-4 py-2.5 bg-slate-700 hover:bg-slate-600 text-slate-200 text-sm font-semibold rounded-xl transition-colors"
                                 >
-                                    Batal
+                                    {qrisSession ? 'Tutup QR' : 'Batal'}
                                 </button>
-                                <button
-                                    type="button"
-                                    onClick={handleCheckoutSubmit}
-                                    disabled={
-                                        processingCheckout ||
-                                        (isSplitPayment && splitTotalAllocated < grandTotal) ||
-                                        (!isSplitPayment && paymentMethod === 'cash' && paidAmount < grandTotal)
-                                    }
-                                    className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-bold rounded-xl shadow-lg shadow-emerald-600/20 transition-all flex items-center gap-2"
-                                >
-                                    {processingCheckout ? 'Memproses Transaksi...' : 'Konfirmasi & Selesai'}
-                                </button>
+                                {!qrisSession && (
+                                    <button
+                                        type="button"
+                                        onClick={handleCheckoutSubmit}
+                                        disabled={
+                                            processingCheckout ||
+                                            (isSplitPayment && splitTotalAllocated < grandTotal) ||
+                                            (!isSplitPayment && paymentMethod === 'cash' && paidAmount < grandTotal)
+                                        }
+                                        className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-bold rounded-xl shadow-lg shadow-emerald-600/20 transition-all flex items-center gap-2"
+                                    >
+                                        {processingCheckout
+                                            ? 'Memproses Transaksi...'
+                                            : (!isSplitPayment && paymentMethod === 'qris' && qrisMode === 'dynamic' && qrisMerchant?.status === 'active')
+                                                ? 'Buat Kode QRIS Dinamis'
+                                                : 'Konfirmasi & Selesai'}
+                                    </button>
+                                )}
                             </div>
                         </div>
                     </div>

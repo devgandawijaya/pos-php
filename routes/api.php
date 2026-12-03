@@ -7,6 +7,8 @@ use App\Http\Controllers\HealthCheckController;
 use App\Http\Controllers\PaymentWebhookController;
 use App\Http\Controllers\PosController;
 use App\Http\Controllers\PromotionController;
+use App\Http\Controllers\QrisManagementController;
+use App\Http\Controllers\QrisWebhookController;
 use App\Http\Controllers\RefundController;
 use App\Http\Controllers\ShiftController;
 use App\Models\Brand;
@@ -146,7 +148,11 @@ Route::prefix('v1')->middleware('throttle:api')->group(function () {
 
         // Phase 4: POS APIs
         Route::post('/pos/checkout', [PosController::class, 'checkout'])->middleware('throttle:pos-checkout');
+        Route::post('/pos/qris/charge', [PosController::class, 'createQrisCharge'])->middleware('throttle:pos-checkout');
+        Route::get('/pos/qris/status/{referenceId}', [PosController::class, 'qrisStatus']);
         Route::get('/orders/{order}', [PosController::class, 'receipt']);
+        Route::get('/qris/transactions/{transaction}/inquire', [QrisManagementController::class, 'inquire'])
+            ->middleware('role:owner,company-admin,store-manager');
 
         // Phase 5: Payment & Shift APIs
         Route::get('/shifts', [ShiftController::class, 'index']);
@@ -191,4 +197,5 @@ Route::prefix('v1')->middleware('throttle:api')->group(function () {
 
     // Payment Gateway Webhooks (External Callback)
     Route::post('/payments/webhook', [PaymentWebhookController::class, 'handle']);
+    Route::post('/qris/webhook', [QrisWebhookController::class, 'handle']);
 });

@@ -35,4 +35,14 @@ return [
         ],
     ],
 
+    'qris' => [
+        'driver' => env('QRIS_GATEWAY_DRIVER', 'mock'),
+        'webhook_secret' => env('QRIS_WEBHOOK_SECRET', env('PAYMENT_GATEWAY_WEBHOOK_SECRET', 'pos_default_secret_token_123')),
+        'master_merchant_id' => env('QRIS_MASTER_MERCHANT_ID', 'ID.CO.RIPOS.MASTER'),
+        'master_nmid_prefix' => env('QRIS_MASTER_NMID_PREFIX', 'ID1026'),
+        'default_mdr_rate' => (float) env('QRIS_DEFAULT_MDR_RATE', 0.70),
+        'auto_approve_mock' => (bool) env('QRIS_AUTO_APPROVE_MOCK', false),
+        'transfer_fee' => (float) env('QRIS_SETTLEMENT_TRANSFER_FEE', 2500),
+    ],
+
 ];

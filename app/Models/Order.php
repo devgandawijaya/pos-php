@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Order extends Model
 {
@@ -97,5 +98,10 @@ class Order extends Model
     public function commissions(): HasMany
     {
         return $this->hasMany(SalesCommission::class);
+    }
+
+    public function qrisTransaction(): HasOne
+    {
+        return $this->hasOne(QrisTransaction::class);
     }
 }

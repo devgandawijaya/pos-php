@@ -2,6 +2,9 @@
 
 namespace App\Providers;
 
+use App\Services\Qris\MockQrisGatewayAdapter;
+use App\Services\Qris\QrisGatewayAdapterInterface;
+use App\Services\Qris\XenditQrisAdapter;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -14,7 +17,12 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->bind(QrisGatewayAdapterInterface::class, function ($app) {
+            return match (config('services.qris.driver', 'mock')) {
+                'xendit' => $app->make(XenditQrisAdapter::class),
+                default => $app->make(MockQrisGatewayAdapter::class),
+            };
+        });
     }
 
     /**
