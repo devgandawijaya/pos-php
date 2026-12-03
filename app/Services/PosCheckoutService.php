@@ -109,6 +109,8 @@ class PosCheckoutService
 
                 $orderLines[] = [
                     'product' => $product,
+                    'product_id' => $product->id,
+                    'category_id' => $product->category_id,
                     'quantity' => $qty,
                     'unit_price' => $unitPrice,
                     'unit_cost' => $unitCost,
@@ -231,12 +233,18 @@ class PosCheckoutService
             // Generate Sequential Invoice Number: INV/{STORE_CODE}/{YYYYMMDD}/{SEQUENCE}
             $datePrefix = date('Ymd');
             $storeCode = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $store->code ?? 'STORE'));
-            $todayCount = Order::where('tenant_id', $tenantId)
+            $orderPrefix = "INV/{$storeCode}/{$datePrefix}/";
+            $latestOrderNumber = Order::where('tenant_id', $tenantId)
                 ->where('store_id', $store->id)
-                ->whereDate('created_at', now()->toDateString())
-                ->count();
-            $sequence = str_pad($todayCount + 1, 4, '0', STR_PAD_LEFT);
-            $orderNumber = "INV/{$storeCode}/{$datePrefix}/{$sequence}";
+                ->where('order_number', 'like', $orderPrefix.'%')
+                ->lockForUpdate()
+                ->orderByDesc('order_number')
+                ->value('order_number');
+            $nextSeq = $latestOrderNumber
+                ? ((int) substr($latestOrderNumber, strlen($orderPrefix))) + 1
+                : 1;
+            $sequence = str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
+            $orderNumber = $orderPrefix.$sequence;
 
             // Create Order Record
             $order = Order::create([
@@ -363,7 +371,12 @@ class PosCheckoutService
      */
     public function resumeCart(string $heldOrderId): array
     {
-        $held = HeldOrder::findOrFail($heldOrderId);
+        $query = HeldOrder::query();
+        if (auth()->check() && auth()->user()->tenant_id) {
+            $query->where('tenant_id', auth()->user()->tenant_id);
+        }
+
+        $held = $query->findOrFail($heldOrderId);
 
         $payload = $held->cart_payload;
         $held->delete();

@@ -77,6 +77,10 @@ interface Props {
     movements: InventoryMovementItem[];
     warehouses: WarehouseItem[];
     products: ProductItem[];
+    kpis?: {
+        total_valuation: number;
+        low_stock_count: number;
+    };
     filters: {
         warehouse_id?: string;
         search?: string;
@@ -84,7 +88,7 @@ interface Props {
     };
 }
 
-export default function InventoryIndex({ balances, movements, warehouses, products, filters }: Props) {
+export default function InventoryIndex({ balances, movements, warehouses, products, kpis, filters }: Props) {
     const [search, setSearch] = useState(filters.search || '');
     const [activeTab, setActiveTab] = useState<'balances' | 'movements'>('balances');
     const [adjustModalOpen, setAdjustModalOpen] = useState(false);
@@ -165,14 +169,13 @@ export default function InventoryIndex({ balances, movements, warehouses, produc
         });
     };
 
-    // Calculate total valuation of listed balances
-    const totalValuation = balances.data.reduce((acc, curr) => {
+    const totalValuation = kpis?.total_valuation ?? balances.data.reduce((acc, curr) => {
         const qty = parseFloat(curr.quantity || '0');
         const cost = parseFloat(curr.product?.purchase_cost || '0');
         return acc + (qty * cost);
     }, 0);
 
-    const lowStockCount = balances.data.filter(b => parseFloat(b.quantity) <= parseFloat(b.min_stock_alert)).length;
+    const lowStockCount = kpis?.low_stock_count ?? balances.data.filter(b => parseFloat(b.quantity) <= parseFloat(b.min_stock_alert)).length;
 
     return (
         <AuthenticatedLayout>

@@ -6,6 +6,7 @@ use App\Models\Customer;
 use App\Models\CustomerGroup;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -48,7 +49,7 @@ class CustomerController extends Controller
             'phone' => ['nullable', 'string', 'max:30'],
             'email' => ['nullable', 'email'],
             'address' => ['nullable', 'string'],
-            'customer_group_id' => ['nullable', 'uuid', 'exists:customer_groups,id'],
+            'customer_group_id' => ['nullable', 'uuid', Rule::exists('customer_groups', 'id')->where('tenant_id', $tenantId)],
             'credit_limit' => ['nullable', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string'],
         ]);
@@ -71,7 +72,7 @@ class CustomerController extends Controller
             'phone' => ['nullable', 'string', 'max:30'],
             'email' => ['nullable', 'email'],
             'address' => ['nullable', 'string'],
-            'customer_group_id' => ['nullable', 'uuid', 'exists:customer_groups,id'],
+            'customer_group_id' => ['nullable', 'uuid', Rule::exists('customer_groups', 'id')->where('tenant_id', $tenantId)],
             'credit_limit' => ['nullable', 'numeric', 'min:0'],
             'status' => ['required', 'string', 'in:active,inactive'],
             'notes' => ['nullable', 'string'],

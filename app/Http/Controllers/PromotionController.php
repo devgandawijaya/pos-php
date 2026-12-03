@@ -20,7 +20,7 @@ class PromotionController extends Controller
     /**
      * Display a listing of promotions and coupon vouchers.
      */
-    public function index(Request $request): Response
+    public function index(Request $request): Response|JsonResponse
     {
         $user = $request->user();
         $tenantId = $user->tenant_id;
@@ -57,6 +57,23 @@ class PromotionController extends Controller
         $categories = ProductCategory::where('tenant_id', $tenantId)->where('is_active', true)->select('id', 'name')->get();
         $products = Product::where('tenant_id', $tenantId)->where('status', 'active')->select('id', 'name', 'sku')->limit(50)->get();
         $customerGroups = CustomerGroup::where('tenant_id', $tenantId)->select('id', 'name')->get();
+
+        if ($request->is('api/*') || $request->wantsJson()) {
+            return response()->json([
+                'status' => 'success',
+                'data' => $promotions->items(),
+                'meta' => [
+                    'current_page' => $promotions->currentPage(),
+                    'last_page' => $promotions->lastPage(),
+                    'total' => $promotions->total(),
+                ],
+                'kpis' => [
+                    'active_promos' => $activePromosCount,
+                    'total_usages' => $totalUsagesCount,
+                    'total_discount_given' => $totalDiscountGiven,
+                ],
+            ]);
+        }
 
         return Inertia::render('Promotions/Index', [
             'promotions' => $promotions,

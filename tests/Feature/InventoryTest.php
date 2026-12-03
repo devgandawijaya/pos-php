@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Product;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderItem;
+use App\Models\Role;
 use App\Models\StockBalance;
 use App\Models\StockTransfer;
 use App\Models\StockTransferItem;
@@ -75,6 +76,8 @@ class InventoryTest extends TestCase
             'password' => bcrypt('password'),
             'status' => 'active',
         ]);
+        $ownerRole = Role::firstOrCreate(['slug' => 'owner', 'tenant_id' => null], ['name' => 'Owner', 'is_system' => true]);
+        $this->user->assignRole($ownerRole);
         $this->user->stores()->syncWithoutDetaching([$this->store->id => ['is_default' => true, 'tenant_id' => $this->tenant->id]]);
 
         $unit = Unit::create([

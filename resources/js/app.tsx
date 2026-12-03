@@ -5,9 +5,13 @@ const appName = import.meta.env.VITE_APP_NAME || 'RIPos';
 
 createInertiaApp({
     title: (title) => (title ? `${title} - ${appName}` : appName),
-    resolve: (name) => {
-        const pages = import.meta.glob<any>('./pages/**/*.tsx', { eager: true });
-        return pages[`./pages/${name}.tsx`];
+    resolve: async (name) => {
+        const pages = import.meta.glob<any>('./pages/**/*.tsx');
+        const loader = pages[`./pages/${name}.tsx`];
+        if (!loader) {
+            throw new Error(`Page not found: ./pages/${name}.tsx`);
+        }
+        return await loader();
     },
     setup({ el, App, props }) {
         if (!el) return;

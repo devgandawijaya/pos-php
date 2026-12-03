@@ -34,6 +34,28 @@ export default function AuthenticatedLayout({ children }: PropsWithChildren) {
     const { auth, flash, errors } = usePage<PageProps>().props;
     const [sidebarOpen, setSidebarOpen] = useState(false);
 
+    const hasAnyRole = (allowed: string[]) => {
+        if (auth.user?.isSuperAdmin) return true;
+        const userRoles = auth.user?.roles || [];
+        return userRoles.some((r) => allowed.includes(r));
+    };
+
+    const canRefund = hasAnyRole(['owner', 'company-admin', 'store-manager', 'supervisor']);
+    const canManageCatalog = hasAnyRole(['owner', 'company-admin', 'store-manager']);
+    const canManageInventory = hasAnyRole(['owner', 'company-admin', 'store-manager', 'inventory-staff']);
+    const canManageCompany = hasAnyRole(['owner', 'company-admin']);
+    const canViewCustomers = hasAnyRole(['owner', 'company-admin', 'store-manager', 'supervisor', 'cashier']);
+
+    const hasPlanFeature = (feature: string) => {
+        const features = auth.planFeatures;
+        if (!features || features.includes('*')) return true;
+        return features.includes(feature);
+    };
+
+    const hasPromotionsFeature = hasPlanFeature('promotions');
+    const hasMultiWarehouseFeature = hasPlanFeature('multi_warehouse');
+    const hasCrmFeature = hasPlanFeature('crm');
+
     const handleStoreChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
         const storeId = e.target.value;
         if (storeId && storeId !== auth.activeStore?.id) {
@@ -190,13 +212,15 @@ export default function AuthenticatedLayout({ children }: PropsWithChildren) {
                         <span>Shift & Kas Kasir</span>
                     </Link>
 
-                    <Link
-                        href="/refunds"
-                        className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
-                    >
-                        <RotateCcw className="w-4 h-4 text-rose-400" />
-                        <span>Retur & Refund</span>
-                    </Link>
+                    {canRefund && (
+                        <Link
+                            href="/refunds"
+                            className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
+                        >
+                            <RotateCcw className="w-4 h-4 text-rose-400" />
+                            <span>Retur & Refund</span>
+                        </Link>
+                    )}
 
                     <div className="pt-4 pb-1 px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
                         Master Data & CRM
@@ -210,89 +234,130 @@ export default function AuthenticatedLayout({ children }: PropsWithChildren) {
                         <span>Katalog Produk</span>
                     </Link>
 
-                    <Link
-                        href="/promotions"
-                        className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
-                    >
-                        <Tag className="w-4 h-4 text-pink-400" />
-                        <span>Promosi & Kupon</span>
-                    </Link>
+                    {canManageCatalog && (
+                        <Link
+                            href={hasPromotionsFeature ? '/promotions' : '/subscription'}
+                            className="flex items-center justify-between px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
+                        >
+                            <div className="flex items-center gap-3">
+                                <Tag className="w-4 h-4 text-pink-400" />
+                                <span>Promosi & Kupon</span>
+                            </div>
+                            {!hasPromotionsFeature && (
+                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-bold">
+                                    PRO
+                                </span>
+                            )}
+                        </Link>
+                    )}
 
-                    <Link
-                        href="/customers"
-                        className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
-                    >
-                        <Users className="w-4 h-4 text-emerald-400" />
-                        <span>Pelanggan & CRM</span>
-                    </Link>
+                    {canViewCustomers && (
+                        <Link
+                            href="/customers"
+                            className="flex items-center justify-between px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
+                        >
+                            <div className="flex items-center gap-3">
+                                <Users className="w-4 h-4 text-emerald-400" />
+                                <span>Pelanggan & CRM</span>
+                            </div>
+                            {!hasCrmFeature && (
+                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-bold">
+                                    PRO
+                                </span>
+                            )}
+                        </Link>
+                    )}
 
-                    <Link
-                        href="/suppliers"
-                        className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
-                    >
-                        <Truck className="w-4 h-4 text-purple-400" />
-                        <span>Mitra Supplier</span>
-                    </Link>
+                    {canManageInventory && (
+                        <>
+                            <Link
+                                href="/suppliers"
+                                className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
+                            >
+                                <Truck className="w-4 h-4 text-purple-400" />
+                                <span>Mitra Supplier</span>
+                            </Link>
 
-                    <div className="pt-4 pb-1 px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                        Inventaris & Pengadaan
-                    </div>
+                            <div className="pt-4 pb-1 px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                                Inventaris & Pengadaan
+                            </div>
 
-                    <Link
-                        href="/inventory"
-                        className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
-                    >
-                        <Warehouse className="w-4 h-4 text-amber-400" />
-                        <span>Stok & Mutasi Gudang</span>
-                    </Link>
+                            <Link
+                                href="/inventory"
+                                className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
+                            >
+                                <Warehouse className="w-4 h-4 text-amber-400" />
+                                <span>Stok & Mutasi Gudang</span>
+                            </Link>
 
-                    <Link
-                        href="/stock-transfers"
-                        className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
-                    >
-                        <ArrowLeftRight className="w-4 h-4 text-cyan-400" />
-                        <span>Transfer Antar Cabang</span>
-                    </Link>
+                            <Link
+                                href={hasMultiWarehouseFeature ? '/stock-transfers' : '/subscription'}
+                                className="flex items-center justify-between px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
+                            >
+                                <div className="flex items-center gap-3">
+                                    <ArrowLeftRight className="w-4 h-4 text-cyan-400" />
+                                    <span>Transfer Antar Cabang</span>
+                                </div>
+                                {!hasMultiWarehouseFeature && (
+                                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-bold">
+                                        PRO
+                                    </span>
+                                )}
+                            </Link>
 
-                    <Link
-                        href="/purchase-orders"
-                        className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
-                    >
-                        <ClipboardList className="w-4 h-4 text-emerald-400" />
-                        <span>Purchase Order & Masuk</span>
-                    </Link>
+                            <Link
+                                href="/purchase-orders"
+                                className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
+                            >
+                                <ClipboardList className="w-4 h-4 text-emerald-400" />
+                                <span>Purchase Order & Masuk</span>
+                            </Link>
+                        </>
+                    )}
 
-                    <div className="pt-4 pb-1 px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                        SaaS & Langganan
-                    </div>
+                    {canManageCompany && (
+                        <>
+                            <div className="pt-4 pb-1 px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                                SaaS & Langganan
+                            </div>
 
-                    <Link
-                        href="/subscription"
-                        className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
-                    >
-                        <CreditCard className="w-4 h-4 text-indigo-400" />
-                        <span>Paket Langganan & Kuota</span>
-                    </Link>
+                            <Link
+                                href="/subscription"
+                                className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
+                            >
+                                <CreditCard className="w-4 h-4 text-indigo-400" />
+                                <span>Paket Langganan & Kuota</span>
+                            </Link>
+                        </>
+                    )}
 
-                    <div className="pt-4 pb-1 px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                        Pengaturan & Sistem
-                    </div>
+                    {(canManageCompany || canManageCatalog) && (
+                        <>
+                            <div className="pt-4 pb-1 px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                                Pengaturan & Sistem
+                            </div>
 
-                    <Link
-                        href="/users"
-                        className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
-                    >
-                        <UserCog className="w-4 h-4 text-violet-400" />
-                        <span>Manajemen Pengguna</span>
-                    </Link>
+                            {canManageCompany && (
+                                <Link
+                                    href="/users"
+                                    className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
+                                >
+                                    <UserCog className="w-4 h-4 text-violet-400" />
+                                    <span>Manajemen Pengguna</span>
+                                </Link>
+                            )}
 
-                    <Link
-                        href="/settings/registers"
-                        className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
-                    >
-                        <Printer className="w-4 h-4 text-emerald-400" />
-                        <span>Mesin Kasir & Struk</span>
-                    </Link>
+                            {canManageCatalog && (
+                                <Link
+                                    href="/settings/registers"
+                                    className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-slate-200 hover:bg-slate-700/60 hover:text-white transition-colors"
+                                >
+                                    <Printer className="w-4 h-4 text-emerald-400" />
+                                    <span>Mesin Kasir & Struk</span>
+                                </Link>
+                            )}
+                        </>
+                    )}
 
                     {auth.user?.roles?.includes('super-admin') && (
                         <>
@@ -428,6 +493,17 @@ export default function AuthenticatedLayout({ children }: PropsWithChildren) {
                 </header>
 
                 {/* Flash Messages & Alerts */}
+                {auth.subscriptionStatus?.isExpired && (
+                    <div className="bg-amber-500/15 border-b border-amber-500/30 text-amber-300 px-6 py-2.5 text-xs font-medium flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                            <AlertCircle className="w-4 h-4 flex-shrink-0 text-amber-400" />
+                            <span>Masa aktif paket langganan atau uji coba Anda telah berakhir.</span>
+                        </div>
+                        <Link href="/subscription" className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-900 font-bold hover:bg-amber-400 transition-colors">
+                            Perpanjang Paket
+                        </Link>
+                    </div>
+                )}
                 {flash?.success && (
                     <div className="bg-emerald-500/10 border-b border-emerald-500/20 text-emerald-400 px-6 py-2.5 text-xs font-medium flex items-center gap-2">
                         <CheckCircle2 className="w-4 h-4 flex-shrink-0" />

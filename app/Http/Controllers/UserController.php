@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Role;
 use App\Models\Store;
 use App\Models\User;
+use App\Services\SubscriptionService;
+use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -81,9 +83,18 @@ class UserController extends Controller
     /**
      * Store a newly created user in storage.
      */
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, SubscriptionService $subscriptionService): RedirectResponse
     {
         $tenantId = $request->user()->tenant_id;
+        $tenant = $request->user()->tenant;
+
+        if ($tenant) {
+            try {
+                $subscriptionService->assertCanCreateUser($tenant);
+            } catch (DomainException $e) {
+                return back()->withErrors(['error' => $e->getMessage()]);
+            }
+        }
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
@@ -96,10 +107,14 @@ class UserController extends Controller
             ],
             'phone' => ['nullable', 'string', 'max:30'],
             'password' => ['required', 'string', 'min:6'],
-            'role_id' => ['required', 'uuid', 'exists:roles,id'],
+            'role_id' => [
+                'required',
+                'uuid',
+                Rule::exists('roles', 'id')->where(fn ($q) => $q->where('slug', '!=', 'super-admin')->where(fn ($sq) => $sq->whereNull('tenant_id')->orWhere('tenant_id', $tenantId))),
+            ],
             'store_ids' => ['nullable', 'array'],
-            'store_ids.*' => ['uuid', 'exists:stores,id'],
-            'default_store_id' => ['nullable', 'uuid', 'exists:stores,id'],
+            'store_ids.*' => ['uuid', Rule::exists('stores', 'id')->where('tenant_id', $tenantId)],
+            'default_store_id' => ['nullable', 'uuid', Rule::exists('stores', 'id')->where('tenant_id', $tenantId)],
             'status' => ['required', 'in:active,inactive'],
         ]);
 
@@ -158,10 +173,14 @@ class UserController extends Controller
             ],
             'phone' => ['nullable', 'string', 'max:30'],
             'password' => ['nullable', 'string', 'min:6'],
-            'role_id' => ['required', 'uuid', 'exists:roles,id'],
+            'role_id' => [
+                'required',
+                'uuid',
+                Rule::exists('roles', 'id')->where(fn ($q) => $q->where('slug', '!=', 'super-admin')->where(fn ($sq) => $sq->whereNull('tenant_id')->orWhere('tenant_id', $tenantId))),
+            ],
             'store_ids' => ['nullable', 'array'],
-            'store_ids.*' => ['uuid', 'exists:stores,id'],
-            'default_store_id' => ['nullable', 'uuid', 'exists:stores,id'],
+            'store_ids.*' => ['uuid', Rule::exists('stores', 'id')->where('tenant_id', $tenantId)],
+            'default_store_id' => ['nullable', 'uuid', Rule::exists('stores', 'id')->where('tenant_id', $tenantId)],
             'status' => ['required', 'in:active,inactive'],
         ]);
 

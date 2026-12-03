@@ -16,6 +16,7 @@ use App\Services\ShiftService;
 use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -142,13 +143,21 @@ class PosController extends Controller
      */
     public function checkout(Request $request, PosCheckoutService $checkoutService): JsonResponse
     {
+        $user = $request->user();
+        $tenantId = $user->tenant_id;
+
         $validated = $request->validate([
-            'store_id' => ['required', 'uuid', 'exists:stores,id'],
-            'register_id' => ['nullable', 'uuid', 'exists:registers,id'],
-            'shift_id' => ['nullable', 'uuid', 'exists:shifts,id'],
-            'customer_id' => ['nullable', 'uuid', 'exists:customers,id'],
+            'store_id' => ['required', 'uuid', Rule::exists('stores', 'id')->where('tenant_id', $tenantId)],
+            'register_id' => ['nullable', 'uuid', Rule::exists('registers', 'id')->where('tenant_id', $tenantId)],
+            'shift_id' => ['nullable', 'uuid', Rule::exists('shifts', 'id')->where('tenant_id', $tenantId)],
+            'customer_id' => ['nullable', 'uuid', Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
+            'coupon_code' => ['nullable', 'string', 'max:50'],
             'payment_method' => ['nullable', 'string', 'in:cash,qris,debit,credit,transfer,split'],
             'paid_amount' => ['nullable', 'numeric', 'min:0'],
+            'payment_reference' => ['nullable', 'string', 'max:100'],
+            'reference_number' => ['nullable', 'string', 'max:100'],
+            'gateway_transaction_id' => ['nullable', 'string', 'max:100'],
+            'approval_code' => ['nullable', 'string', 'max:50'],
             'payments' => ['nullable', 'array'],
             'payments.*.payment_method' => ['required_with:payments', 'string', 'in:cash,qris,debit,credit,transfer'],
             'payments.*.amount' => ['required_with:payments', 'numeric', 'min:0.01'],
@@ -157,14 +166,22 @@ class PosController extends Controller
             'payments.*.gateway_transaction_id' => ['nullable', 'string', 'max:100'],
             'payments.*.approval_code' => ['nullable', 'string', 'max:50'],
             'discount_amount' => ['nullable', 'numeric', 'min:0'],
+            'service_charge' => ['nullable', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:500'],
             'idempotency_key' => ['nullable', 'string', 'max:100'],
             'items' => ['required', 'array', 'min:1'],
-            'items.*.product_id' => ['required', 'uuid', 'exists:products,id'],
+            'items.*.product_id' => ['required', 'uuid', Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
             'items.*.quantity' => ['required', 'numeric', 'min:0.01'],
             'items.*.discount_amount' => ['nullable', 'numeric', 'min:0'],
             'items.*.notes' => ['nullable', 'string', 'max:255'],
         ]);
+
+        if (! $user->canAccessStore($validated['store_id'])) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Anda tidak memiliki akses ke toko ini.',
+            ], 403);
+        }
 
         if (empty($validated['payments']) && empty($validated['payment_method'])) {
             $validated['payment_method'] = 'cash';
@@ -194,13 +211,22 @@ class PosController extends Controller
      */
     public function hold(Request $request, PosCheckoutService $checkoutService): JsonResponse
     {
+        $tenantId = $request->user()->tenant_id;
+
         $validated = $request->validate([
-            'store_id' => ['required', 'uuid', 'exists:stores,id'],
-            'register_id' => ['nullable', 'uuid'],
-            'customer_id' => ['nullable', 'uuid'],
+            'store_id' => ['required', 'uuid', Rule::exists('stores', 'id')->where('tenant_id', $tenantId)],
+            'register_id' => ['nullable', 'uuid', Rule::exists('registers', 'id')->where('tenant_id', $tenantId)],
+            'customer_id' => ['nullable', 'uuid', Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
             'reference_note' => ['nullable', 'string', 'max:100'],
             'cart_payload' => ['required', 'array'],
         ]);
+
+        if (! $request->user()->canAccessStore($validated['store_id'])) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Anda tidak memiliki akses ke toko ini.',
+            ], 403);
+        }
 
         $held = $checkoutService->holdCart($validated);
 

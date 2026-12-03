@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\Product;
+use App\Models\Role;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
 use App\Models\Supplier;
@@ -85,6 +86,9 @@ class MasterDataTest extends TestCase
             'password' => bcrypt('password'),
         ]);
 
+        $ownerRole = Role::firstOrCreate(['slug' => 'owner', 'tenant_id' => null], ['name' => 'Owner', 'is_system' => true]);
+        $user->assignRole($ownerRole);
+
         $this->actingAs($user);
 
         $group = CustomerGroup::create([
@@ -114,6 +118,9 @@ class MasterDataTest extends TestCase
             'email' => 'purchaser@sup.test',
             'password' => bcrypt('password'),
         ]);
+
+        $ownerRole = Role::firstOrCreate(['slug' => 'owner', 'tenant_id' => null], ['name' => 'Owner', 'is_system' => true]);
+        $user->assignRole($ownerRole);
 
         $this->actingAs($user);
 
@@ -198,6 +205,9 @@ class MasterDataTest extends TestCase
             'password' => bcrypt('password'),
             'status' => 'active',
         ]);
+
+        $ownerRole = Role::firstOrCreate(['slug' => 'owner', 'tenant_id' => null], ['name' => 'Owner', 'is_system' => true]);
+        $user->assignRole($ownerRole);
 
         $this->actingAs($user);
 

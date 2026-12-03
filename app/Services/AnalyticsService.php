@@ -95,49 +95,45 @@ class AnalyticsService
         ?Carbon $prevStartDate = null,
         ?Carbon $prevEndDate = null
     ): array {
-        // Base Query current period
-        $currentQuery = Order::where('tenant_id', $tenantId)
+        $currentAgg = DB::table('orders')
+            ->where('tenant_id', $tenantId)
             ->whereBetween('created_at', [$startDate, $endDate])
-            ->where('status', '!=', 'cancelled');
+            ->where('status', '!=', 'cancelled')
+            ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
+            ->selectRaw('COUNT(*) as total_orders, COALESCE(SUM(subtotal), 0) as gross_sales, COALESCE(SUM(discount_amount), 0) as total_discounts, COALESCE(SUM(total_amount), 0) as net_sales')
+            ->first();
 
-        if ($storeId) {
-            $currentQuery->where('store_id', $storeId);
-        }
-
-        $currentOrders = $currentQuery->get(['id', 'subtotal', 'discount_amount', 'tax_amount', 'total_amount', 'created_at']);
-
-        $totalOrdersCount = $currentOrders->count();
-        $grossSales = (float) $currentOrders->sum('subtotal');
-        $totalDiscounts = (float) $currentOrders->sum('discount_amount');
-        $netSales = (float) $currentOrders->sum('total_amount');
+        $totalOrdersCount = (int) ($currentAgg->total_orders ?? 0);
+        $grossSales = (float) ($currentAgg->gross_sales ?? 0);
+        $totalDiscounts = (float) ($currentAgg->total_discounts ?? 0);
+        $netSales = (float) ($currentAgg->net_sales ?? 0);
         $averageOrderValue = $totalOrdersCount > 0 ? round($netSales / $totalOrdersCount, 2) : 0;
 
-        // Calculate Cost of Goods Sold (COGS)
-        $orderIds = $currentOrders->pluck('id');
-        $totalCogs = 0;
-        if ($orderIds->isNotEmpty()) {
-            $cogsQuery = OrderItem::where('tenant_id', $tenantId)
-                ->whereIn('order_id', $orderIds)
-                ->select(DB::raw('SUM(quantity * unit_cost) as total_cogs'))
-                ->first();
-            $totalCogs = (float) ($cogsQuery->total_cogs ?? 0);
+        $totalCogs = 0.0;
+        if ($totalOrdersCount > 0) {
+            $totalCogs = (float) (DB::table('order_items')
+                ->join('orders', 'order_items.order_id', '=', 'orders.id')
+                ->where('orders.tenant_id', $tenantId)
+                ->whereBetween('orders.created_at', [$startDate, $endDate])
+                ->where('orders.status', '!=', 'cancelled')
+                ->when($storeId, fn ($q) => $q->where('orders.store_id', $storeId))
+                ->selectRaw('COALESCE(SUM(order_items.quantity * order_items.unit_cost), 0) as total_cogs')
+                ->value('total_cogs') ?? 0);
         }
 
         $grossProfit = max(0, $netSales - $totalCogs);
         $profitMargin = $netSales > 0 ? round(($grossProfit / $netSales) * 100, 1) : 0;
 
-        // Calculate Refunds during period
-        $refundQuery = OrderRefund::where('tenant_id', $tenantId)
-            ->whereBetween('created_at', [$startDate, $endDate]);
+        $refundAgg = DB::table('order_refunds')
+            ->where('tenant_id', $tenantId)
+            ->whereBetween('created_at', [$startDate, $endDate])
+            ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
+            ->selectRaw('COUNT(*) as refund_count, COALESCE(SUM(total_refund_amount), 0) as total_refund_amount')
+            ->first();
 
-        if ($storeId) {
-            $refundQuery->where('store_id', $storeId);
-        }
+        $refundCount = (int) ($refundAgg->refund_count ?? 0);
+        $totalRefundAmount = (float) ($refundAgg->total_refund_amount ?? 0);
 
-        $refundCount = $refundQuery->count();
-        $totalRefundAmount = (float) $refundQuery->sum('total_refund_amount');
-
-        // Comparative Growth
         $growth = [
             'net_sales' => 0,
             'orders' => 0,
@@ -145,26 +141,27 @@ class AnalyticsService
         ];
 
         if ($prevStartDate && $prevEndDate) {
-            $prevQuery = Order::where('tenant_id', $tenantId)
+            $prevAgg = DB::table('orders')
+                ->where('tenant_id', $tenantId)
                 ->whereBetween('created_at', [$prevStartDate, $prevEndDate])
-                ->where('status', '!=', 'cancelled');
+                ->where('status', '!=', 'cancelled')
+                ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
+                ->selectRaw('COUNT(*) as total_orders, COALESCE(SUM(total_amount), 0) as net_sales')
+                ->first();
 
-            if ($storeId) {
-                $prevQuery->where('store_id', $storeId);
-            }
+            $prevNetSales = (float) ($prevAgg->net_sales ?? 0);
+            $prevOrdersCount = (int) ($prevAgg->total_orders ?? 0);
 
-            $prevOrders = $prevQuery->get(['id', 'total_amount']);
-            $prevNetSales = (float) $prevOrders->sum('total_amount');
-            $prevOrdersCount = $prevOrders->count();
-
-            $prevOrderIds = $prevOrders->pluck('id');
-            $prevCogs = 0;
-            if ($prevOrderIds->isNotEmpty()) {
-                $prevCogsQuery = OrderItem::where('tenant_id', $tenantId)
-                    ->whereIn('order_id', $prevOrderIds)
-                    ->select(DB::raw('SUM(quantity * unit_cost) as total_cogs'))
-                    ->first();
-                $prevCogs = (float) ($prevCogsQuery->total_cogs ?? 0);
+            $prevCogs = 0.0;
+            if ($prevOrdersCount > 0) {
+                $prevCogs = (float) (DB::table('order_items')
+                    ->join('orders', 'order_items.order_id', '=', 'orders.id')
+                    ->where('orders.tenant_id', $tenantId)
+                    ->whereBetween('orders.created_at', [$prevStartDate, $prevEndDate])
+                    ->where('orders.status', '!=', 'cancelled')
+                    ->when($storeId, fn ($q) => $q->where('orders.store_id', $storeId))
+                    ->selectRaw('COALESCE(SUM(order_items.quantity * order_items.unit_cost), 0) as total_cogs')
+                    ->value('total_cogs') ?? 0);
             }
             $prevGrossProfit = max(0, $prevNetSales - $prevCogs);
 
@@ -203,50 +200,48 @@ class AnalyticsService
         Carbon $startDate,
         Carbon $endDate
     ): array {
-        $query = Order::where('tenant_id', $tenantId)
+        $dailyOrders = DB::table('orders')
+            ->where('tenant_id', $tenantId)
             ->whereBetween('created_at', [$startDate, $endDate])
-            ->where('status', '!=', 'cancelled');
+            ->where('status', '!=', 'cancelled')
+            ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
+            ->selectRaw('DATE(created_at) as day, COALESCE(SUM(total_amount), 0) as sales, COUNT(*) as orders')
+            ->groupByRaw('DATE(created_at)')
+            ->get()
+            ->keyBy('day');
 
-        if ($storeId) {
-            $query->where('store_id', $storeId);
-        }
+        $dailyCogs = DB::table('order_items')
+            ->join('orders', 'order_items.order_id', '=', 'orders.id')
+            ->where('orders.tenant_id', $tenantId)
+            ->whereBetween('orders.created_at', [$startDate, $endDate])
+            ->where('orders.status', '!=', 'cancelled')
+            ->when($storeId, fn ($q) => $q->where('orders.store_id', $storeId))
+            ->selectRaw('DATE(orders.created_at) as day, COALESCE(SUM(order_items.quantity * order_items.unit_cost), 0) as cogs')
+            ->groupByRaw('DATE(orders.created_at)')
+            ->get()
+            ->keyBy('day');
 
-        $orders = $query->with('items:order_id,quantity,unit_cost')
-            ->get(['id', 'total_amount', 'created_at']);
-
-        // Group by Date Y-m-d
         $grouped = [];
         $cursor = $startDate->copy()->startOfDay();
         $endDay = $endDate->copy()->startOfDay();
 
         while ($cursor->lte($endDay)) {
             $key = $cursor->format('Y-m-d');
-            $label = $cursor->translatedFormat('d M');
-            $grouped[$key] = [
+            $sales = (float) ($dailyOrders[$key]->sales ?? 0);
+            $cogs = (float) ($dailyCogs[$key]->cogs ?? 0);
+
+            $grouped[] = [
                 'date' => $key,
-                'label' => $label,
-                'sales' => 0,
-                'cogs' => 0,
-                'profit' => 0,
-                'orders' => 0,
+                'label' => $cursor->translatedFormat('d M'),
+                'sales' => $sales,
+                'cogs' => $cogs,
+                'profit' => max(0, $sales - $cogs),
+                'orders' => (int) ($dailyOrders[$key]->orders ?? 0),
             ];
             $cursor->addDay();
         }
 
-        foreach ($orders as $order) {
-            $dateKey = $order->created_at->format('Y-m-d');
-            if (isset($grouped[$dateKey])) {
-                $orderTotal = (float) $order->total_amount;
-                $orderCogs = $order->items->sum(fn ($i) => (float) $i->quantity * (float) $i->unit_cost);
-
-                $grouped[$dateKey]['sales'] += $orderTotal;
-                $grouped[$dateKey]['cogs'] += $orderCogs;
-                $grouped[$dateKey]['profit'] += max(0, $orderTotal - $orderCogs);
-                $grouped[$dateKey]['orders'] += 1;
-            }
-        }
-
-        return array_values($grouped);
+        return $grouped;
     }
 
     /**
@@ -259,31 +254,21 @@ class AnalyticsService
         Carbon $endDate,
         int $limit = 5
     ): array {
-        $orderQuery = Order::where('tenant_id', $tenantId)
-            ->whereBetween('created_at', [$startDate, $endDate])
-            ->where('status', '!=', 'cancelled');
-
-        if ($storeId) {
-            $orderQuery->where('store_id', $storeId);
-        }
-
-        $orderIds = $orderQuery->pluck('id');
-
-        if ($orderIds->isEmpty()) {
-            return [];
-        }
-
-        $items = OrderItem::where('tenant_id', $tenantId)
-            ->whereIn('order_id', $orderIds)
+        $items = DB::table('order_items')
+            ->join('orders', 'order_items.order_id', '=', 'orders.id')
+            ->where('orders.tenant_id', $tenantId)
+            ->whereBetween('orders.created_at', [$startDate, $endDate])
+            ->where('orders.status', '!=', 'cancelled')
+            ->when($storeId, fn ($q) => $q->where('orders.store_id', $storeId))
             ->select(
-                'product_id',
-                'product_name',
-                'product_sku',
-                DB::raw('SUM(quantity) as total_qty'),
-                DB::raw('SUM(subtotal) as total_revenue'),
-                DB::raw('SUM(quantity * unit_cost) as total_cost')
+                'order_items.product_id',
+                'order_items.product_name',
+                'order_items.product_sku',
+                DB::raw('SUM(order_items.quantity) as total_qty'),
+                DB::raw('SUM(order_items.subtotal) as total_revenue'),
+                DB::raw('SUM(order_items.quantity * order_items.unit_cost) as total_cost')
             )
-            ->groupBy('product_id', 'product_name', 'product_sku')
+            ->groupBy('order_items.product_id', 'order_items.product_name', 'order_items.product_sku')
             ->orderByDesc('total_qty')
             ->limit($limit)
             ->get();
@@ -315,29 +300,26 @@ class AnalyticsService
         Carbon $startDate,
         Carbon $endDate
     ): array {
-        $orderQuery = Order::where('tenant_id', $tenantId)
-            ->whereBetween('created_at', [$startDate, $endDate])
-            ->where('status', '!=', 'cancelled');
-
-        if ($storeId) {
-            $orderQuery->where('store_id', $storeId);
-        }
-
-        $orderIds = $orderQuery->pluck('id');
-
-        if ($orderIds->isEmpty()) {
-            return [];
-        }
-
-        // Aggregate from order_payments
-        $payments = OrderPayment::where('tenant_id', $tenantId)
-            ->whereIn('order_id', $orderIds)
-            ->select('payment_method', DB::raw('SUM(amount) as total_amount'), DB::raw('COUNT(id) as count'))
-            ->groupBy('payment_method')
+        $payments = DB::table('order_payments')
+            ->join('orders', 'order_payments.order_id', '=', 'orders.id')
+            ->where('orders.tenant_id', $tenantId)
+            ->whereBetween('orders.created_at', [$startDate, $endDate])
+            ->where('orders.status', '!=', 'cancelled')
+            ->when($storeId, fn ($q) => $q->where('orders.store_id', $storeId))
+            ->select(
+                'order_payments.payment_method',
+                DB::raw('SUM(order_payments.amount) as total_amount'),
+                DB::raw('COUNT(order_payments.id) as count')
+            )
+            ->groupBy('order_payments.payment_method')
             ->orderByDesc('total_amount')
             ->get();
 
-        $grandTotal = $payments->sum('total_amount');
+        if ($payments->isEmpty()) {
+            return [];
+        }
+
+        $grandTotal = (float) $payments->sum('total_amount');
 
         $methodLabels = [
             'cash' => 'Tunai (Cash)',
@@ -374,29 +356,35 @@ class AnalyticsService
             ->where('is_active', true)
             ->get(['id', 'name', 'code']);
 
+        if ($stores->isEmpty()) {
+            return [];
+        }
+
+        $salesByStore = DB::table('orders')
+            ->where('tenant_id', $tenantId)
+            ->whereBetween('created_at', [$startDate, $endDate])
+            ->where('status', '!=', 'cancelled')
+            ->selectRaw('store_id, COALESCE(SUM(total_amount), 0) as total_sales, COUNT(*) as orders_count')
+            ->groupBy('store_id')
+            ->get()
+            ->keyBy('store_id');
+
+        $cogsByStore = DB::table('order_items')
+            ->join('orders', 'order_items.order_id', '=', 'orders.id')
+            ->where('orders.tenant_id', $tenantId)
+            ->whereBetween('orders.created_at', [$startDate, $endDate])
+            ->where('orders.status', '!=', 'cancelled')
+            ->selectRaw('orders.store_id, COALESCE(SUM(order_items.quantity * order_items.unit_cost), 0) as total_cogs')
+            ->groupBy('orders.store_id')
+            ->get()
+            ->keyBy('store_id');
+
         $results = [];
 
         foreach ($stores as $store) {
-            $orders = Order::where('tenant_id', $tenantId)
-                ->where('store_id', $store->id)
-                ->whereBetween('created_at', [$startDate, $endDate])
-                ->where('status', '!=', 'cancelled')
-                ->get(['id', 'total_amount']);
-
-            $totalSales = (float) $orders->sum('total_amount');
-            $ordersCount = $orders->count();
-
-            $orderIds = $orders->pluck('id');
-            $cogs = 0;
-            if ($orderIds->isNotEmpty()) {
-                $cogsQuery = OrderItem::where('tenant_id', $tenantId)
-                    ->whereIn('order_id', $orderIds)
-                    ->select(DB::raw('SUM(quantity * unit_cost) as total_cogs'))
-                    ->first();
-                $cogs = (float) ($cogsQuery->total_cogs ?? 0);
-            }
-
-            $profit = max(0, $totalSales - $cogs);
+            $totalSales = (float) ($salesByStore[$store->id]->total_sales ?? 0);
+            $ordersCount = (int) ($salesByStore[$store->id]->orders_count ?? 0);
+            $cogs = (float) ($cogsByStore[$store->id]->total_cogs ?? 0);
 
             $results[] = [
                 'store_id' => $store->id,
@@ -404,11 +392,10 @@ class AnalyticsService
                 'code' => $store->code,
                 'sales' => $totalSales,
                 'orders_count' => $ordersCount,
-                'profit' => $profit,
+                'profit' => max(0, $totalSales - $cogs),
             ];
         }
 
-        // Sort by sales descending
         usort($results, fn ($a, $b) => $b['sales'] <=> $a['sales']);
 
         return $results;
@@ -423,37 +410,27 @@ class AnalyticsService
         Carbon $startDate,
         Carbon $endDate
     ): array {
-        $query = Order::where('tenant_id', $tenantId)
+        $hourlyRows = DB::table('orders')
+            ->where('tenant_id', $tenantId)
             ->whereBetween('created_at', [$startDate, $endDate])
-            ->where('status', '!=', 'cancelled');
+            ->where('status', '!=', 'cancelled')
+            ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
+            ->selectRaw('CAST(EXTRACT(HOUR FROM created_at) AS INTEGER) as hour, COALESCE(SUM(total_amount), 0) as sales, COUNT(*) as orders')
+            ->groupByRaw('CAST(EXTRACT(HOUR FROM created_at) AS INTEGER)')
+            ->get()
+            ->keyBy('hour');
 
-        if ($storeId) {
-            $query->where('store_id', $storeId);
-        }
-
-        $orders = $query->get(['id', 'total_amount', 'created_at']);
-
-        // 24 hours buckets
         $hours = [];
         for ($h = 0; $h < 24; $h++) {
-            $label = sprintf('%02d:00', $h);
-            $hours[$h] = [
+            $hours[] = [
                 'hour' => $h,
-                'label' => $label,
-                'sales' => 0,
-                'orders' => 0,
+                'label' => sprintf('%02d:00', $h),
+                'sales' => (float) ($hourlyRows[$h]->sales ?? 0),
+                'orders' => (int) ($hourlyRows[$h]->orders ?? 0),
             ];
         }
 
-        foreach ($orders as $order) {
-            $h = (int) $order->created_at->format('G');
-            if (isset($hours[$h])) {
-                $hours[$h]['sales'] += (float) $order->total_amount;
-                $hours[$h]['orders'] += 1;
-            }
-        }
-
-        return array_values($hours);
+        return $hours;
     }
 
     /**
@@ -474,11 +451,8 @@ class AnalyticsService
             $query->where('store_id', $storeId);
         }
 
-        $orders = $query->get();
-
         $output = fopen('php://temp', 'r+');
 
-        // CSV Header
         fputcsv($output, [
             'Nomor Faktur',
             'Waktu Transaksi',
@@ -493,7 +467,7 @@ class AnalyticsService
             'Status',
         ]);
 
-        foreach ($orders as $order) {
+        foreach ($query->lazy(500) as $order) {
             fputcsv($output, [
                 $order->order_number,
                 $order->created_at->format('Y-m-d H:i:s'),

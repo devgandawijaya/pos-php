@@ -119,8 +119,14 @@ class User extends Authenticatable
 
     public function canAccessStore(string $storeId): bool
     {
-        if ($this->isSuperAdmin() || $this->hasRole(['owner', 'company-admin'])) {
+        if ($this->isSuperAdmin()) {
             return true;
+        }
+
+        if ($this->hasRole(['owner', 'company-admin'])) {
+            return Store::where('id', $storeId)
+                ->where('tenant_id', $this->tenant_id)
+                ->exists();
         }
 
         return $this->stores->contains('id', $storeId);

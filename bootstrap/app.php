@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\EnsureHasPermission;
 use App\Http\Middleware\EnsureHasRole;
+use App\Http\Middleware\EnsurePlanFeature;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\SecurityHeadersMiddleware;
 use App\Http\Middleware\TenantContextMiddleware;
@@ -29,6 +30,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'tenant' => TenantContextMiddleware::class,
             'role' => EnsureHasRole::class,
             'permission' => EnsureHasPermission::class,
+            'plan.feature' => EnsurePlanFeature::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useForm, Head, Link } from '@inertiajs/react';
 import GuestLayout from '@/layouts/GuestLayout';
-import { Store, User, Mail, Phone, Lock, ArrowRight, ShieldCheck, Sparkles, CheckCircle2 } from 'lucide-react';
+import { Store, User, Mail, Phone, Lock, ArrowRight, ShieldCheck, Sparkles, CheckCircle2, AlertCircle } from 'lucide-react';
 
 export default function Register() {
+    const [rateLimitError, setRateLimitError] = useState<string | null>(null);
     const { data, setData, post, processing, errors, reset } = useForm({
         business_name: '',
         name: '',
@@ -14,7 +15,15 @@ export default function Register() {
 
     const submit = (e: React.FormEvent) => {
         e.preventDefault();
+        setRateLimitError(null);
         post('/register', {
+            onHttpException: (response) => {
+                if (response.status === 429) {
+                    const msg = (response.data as any)?.message || 'Terlalu banyak percobaan pendaftaran. Silakan tunggu 1 menit.';
+                    setRateLimitError(msg);
+                    return false;
+                }
+            },
             onFinish: () => reset('password'),
         });
     };
@@ -27,6 +36,12 @@ export default function Register() {
             <Head title="Pendaftaran Akun Usaha Baru - RIPos (Republik Indonesia POS)" />
 
             <form onSubmit={submit} className="space-y-4">
+                {rateLimitError && (
+                    <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 flex-shrink-0 text-rose-400" />
+                        <span>{rateLimitError}</span>
+                    </div>
+                )}
                 {/* Business Name */}
                 <div>
                     <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">

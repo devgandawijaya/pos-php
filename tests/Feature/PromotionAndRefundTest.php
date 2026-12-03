@@ -9,6 +9,7 @@ use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\Promotion;
 use App\Models\Register;
+use App\Models\Role;
 use App\Models\SalesCommission;
 use App\Models\Shift;
 use App\Models\StockBalance;
@@ -94,6 +95,8 @@ class PromotionAndRefundTest extends TestCase
             'password' => bcrypt('password'),
             'status' => 'active',
         ]);
+        $spvRole = Role::firstOrCreate(['slug' => 'supervisor', 'tenant_id' => null], ['name' => 'Supervisor', 'is_system' => true]);
+        $this->cashier->assignRole($spvRole);
         $this->cashier->stores()->syncWithoutDetaching([
             $this->store->id => ['is_default' => true, 'tenant_id' => $this->tenant->id],
         ]);

@@ -130,7 +130,10 @@ class AuthController extends Controller
             ]);
 
             // 6. Create Owner User
-            $roleOwner = Role::where('slug', 'owner')->first();
+            $roleOwner = Role::where('slug', 'owner')->first() ?? Role::firstOrCreate(
+                ['slug' => 'owner', 'tenant_id' => null],
+                ['name' => 'Tenant Owner', 'description' => 'Pemilik bisnis tenant', 'is_system' => true]
+            );
 
             $createdUser = User::create([
                 'tenant_id' => $tenant->id,
@@ -141,9 +144,7 @@ class AuthController extends Controller
                 'status' => 'active',
             ]);
 
-            if ($roleOwner) {
-                $createdUser->roles()->sync([$roleOwner->id]);
-            }
+            $createdUser->roles()->sync([$roleOwner->id]);
 
             $createdUser->stores()->sync([
                 $store->id => ['tenant_id' => $tenant->id, 'is_default' => true],

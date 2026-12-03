@@ -10,6 +10,7 @@ use App\Models\PurchaseOrder;
 use App\Models\StockBalance;
 use App\Models\StockOpname;
 use App\Models\StockTransfer;
+use App\Models\Warehouse;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -44,6 +45,9 @@ class InventoryService
             $allowNegative
         ) {
             $product = Product::findOrFail($productId);
+            Warehouse::where('id', $warehouseId)
+                ->where('tenant_id', $product->tenant_id)
+                ->firstOrFail();
 
             // Row-level lock on the stock balance
             $balance = StockBalance::where('warehouse_id', $warehouseId)
@@ -209,7 +213,6 @@ class InventoryService
             ]);
 
             $po->load('items');
-            $allFullyReceived = true;
 
             foreach ($receivedItems as $itemData) {
                 $poItem = $po->items->firstWhere('id', $itemData['purchase_order_item_id']);
@@ -246,11 +249,11 @@ class InventoryService
 
                 $newTotalReceived = (float) $poItem->quantity_received + $qtyReceived;
                 $poItem->update(['quantity_received' => $newTotalReceived]);
-
-                if ($newTotalReceived < (float) $poItem->quantity_ordered) {
-                    $allFullyReceived = false;
-                }
             }
+
+            $po->load('items');
+            $allFullyReceived = $po->items->isNotEmpty()
+                && $po->items->every(fn ($item) => (float) $item->quantity_received >= (float) $item->quantity_ordered);
 
             $po->update([
                 'status' => $allFullyReceived ? 'received' : 'partially_received',

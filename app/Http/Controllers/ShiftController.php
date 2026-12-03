@@ -17,13 +17,13 @@ class ShiftController extends Controller
     /**
      * Display a listing of cashier shifts with KPI summaries.
      */
-    public function index(Request $request, ShiftService $shiftService): Response
+    public function index(Request $request, ShiftService $shiftService): Response|JsonResponse
     {
         $user = $request->user();
         $tenantId = $user->tenant_id;
 
-        // Resolve active store
-        $storeId = $request->query('store_id') ?: $request->session()->get('active_store_id');
+        // Resolve active store (guard hasSession for stateless API calls)
+        $storeId = $request->query('store_id') ?: ($request->hasSession() ? $request->session()->get('active_store_id') : null);
         $store = null;
         if ($storeId) {
             $store = Store::where('tenant_id', $tenantId)->find($storeId);
@@ -64,6 +64,23 @@ class ShiftController extends Controller
         // Stores and Registers for filters & opening new shift
         $stores = Store::where('tenant_id', $tenantId)->where('is_active', true)->select('id', 'name', 'code')->get();
         $registers = Register::where('tenant_id', $tenantId)->where('is_active', true)->select('id', 'store_id', 'name', 'code')->get();
+
+        if ($request->is('api/*') || $request->wantsJson()) {
+            return response()->json([
+                'status' => 'success',
+                'data' => $shifts->items(),
+                'meta' => [
+                    'current_page' => $shifts->currentPage(),
+                    'last_page' => $shifts->lastPage(),
+                    'total' => $shifts->total(),
+                ],
+                'kpis' => [
+                    'active_shifts' => $activeShiftsCount,
+                    'pending_approvals' => $pendingApprovalsCount,
+                    'today_closed' => $todayClosedCount,
+                ],
+            ]);
+        }
 
         return Inertia::render('Shifts/Index', [
             'shifts' => $shifts,

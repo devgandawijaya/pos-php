@@ -18,9 +18,9 @@ class PaymentWebhookController extends Controller
         $signature = $request->header('X-Signature') ?: $request->header('X-Callback-Signature');
         $rawPayload = $request->getContent();
 
-        // If signature is provided, verify authenticity
-        if ($signature && ! $gateway->verifyWebhookSignature($signature, $rawPayload)) {
-            Log::warning('Payment Webhook: Invalid signature rejected.', [
+        // Require and verify HMAC-SHA256 webhook signature
+        if (! $signature || ! $gateway->verifyWebhookSignature($signature, $rawPayload)) {
+            Log::warning('Payment Webhook: Missing or invalid signature rejected.', [
                 'signature' => $signature,
                 'ip' => $request->ip(),
             ]);

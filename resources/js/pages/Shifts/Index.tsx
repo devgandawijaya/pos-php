@@ -85,6 +85,7 @@ export default function ShiftsIndex({ shifts, currentStore, stores, registers, f
     const [targetShift, setTargetShift] = useState<ShiftItem | null>(null);
     const [shiftReportData, setShiftReportData] = useState<any>(null);
     const [loadingReport, setLoadingReport] = useState(false);
+    const [reportError, setReportError] = useState<string | null>(null);
 
     // Form inputs
     const [newShiftStoreId, setNewShiftStoreId] = useState(currentStore?.id || (stores[0]?.id || ''));
@@ -190,14 +191,20 @@ export default function ShiftsIndex({ shifts, currentStore, stores, registers, f
         setTargetShift(shift);
         setReportModal(true);
         setLoadingReport(true);
+        setReportError(null);
+        setShiftReportData(null);
         try {
-            const res = await fetch(`/shifts/${shift.id}/report`);
+            const res = await fetch(`/shifts/${shift.id}/report`, {
+                headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            });
             const data = await res.json();
-            if (data.status === 'success') {
-                setShiftReportData(data.report);
+            if (!res.ok || data.status !== 'success') {
+                setReportError(data.message || 'Gagal memuat laporan Z-Report shift.');
+                return;
             }
+            setShiftReportData(data.report);
         } catch (err) {
-            console.error('Failed to load report:', err);
+            setReportError('Gagal terhubung ke server saat memuat laporan shift.');
         } finally {
             setLoadingReport(false);
         }
@@ -923,6 +930,11 @@ export default function ShiftsIndex({ shifts, currentStore, stores, registers, f
                                 <div className="py-12 text-center text-slate-400">
                                     <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-blue-400" />
                                     <p className="text-xs">Memuat data Z-Report...</p>
+                                </div>
+                            ) : reportError ? (
+                                <div className="py-8 px-4 text-center space-y-2 bg-rose-500/10 border border-rose-500/30 rounded-xl">
+                                    <AlertTriangle className="w-6 h-6 text-rose-400 mx-auto" />
+                                    <p className="text-xs text-rose-300 font-medium">{reportError}</p>
                                 </div>
                             ) : shiftReportData ? (
                                 <div className="space-y-4 text-xs font-mono bg-slate-900 p-5 rounded-xl border border-slate-700/60 print:bg-white print:text-black print:border-none">

@@ -12,4 +12,9 @@ mkdir -p /var/www/html/storage/framework/cache/data \
 chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache 2>/dev/null || true
 chmod -R 775 /var/www/html/storage /var/www/html/bootstrap/cache 2>/dev/null || true
 
+# Ensure public storage symlink exists
+if [ ! -L /var/www/html/public/storage ] && [ ! -e /var/www/html/public/storage ]; then
+    ln -s /var/www/html/storage/app/public /var/www/html/public/storage 2>/dev/null || true
+fi
+
 exec "$@"

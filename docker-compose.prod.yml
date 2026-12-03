@@ -96,6 +96,8 @@ services:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - QUEUE_CONNECTION=redis
+      - CACHE_STORE=redis
+      - SESSION_DRIVER=redis
     depends_on:
       app:
         condition: service_started
@@ -122,6 +124,9 @@ services:
       - DB_PASSWORD=${DB_PASSWORD:-pos_secret}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
+      - QUEUE_CONNECTION=redis
+      - CACHE_STORE=redis
+      - SESSION_DRIVER=redis
     depends_on:
       app:
         condition: service_started

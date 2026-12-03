@@ -286,26 +286,61 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
     };
 
     const updateQuantity = (productId: string, delta: number) => {
+        const catalogProduct = catalog.find((p) => p.id === productId);
+        let blocked = false;
+
         setCart((prev) => {
             return prev.map((item) => {
                 if (item.product_id === productId) {
                     const newQty = Math.max(1, item.quantity + delta);
+                    if (delta > 0 && catalogProduct?.track_inventory && newQty > catalogProduct.stock) {
+                        blocked = true;
+                        return item;
+                    }
                     return { ...item, quantity: newQty };
                 }
                 return item;
             });
         });
+
+        if (blocked && catalogProduct) {
+            setErrorMessage(`Stok ${catalogProduct.name} tidak mencukupi (sisa: ${catalogProduct.stock}).`);
+            setTimeout(() => setErrorMessage(null), 3000);
+            return;
+        }
+
+        if (appliedCoupon) {
+            setAppliedCoupon(null);
+            setCouponMessage('Keranjang berubah, silakan terapkan ulang kupon.');
+        }
     };
 
     const setDirectQuantity = (productId: string, qty: number) => {
-        const validQty = Math.max(1, isNaN(qty) ? 1 : qty);
+        const catalogProduct = catalog.find((p) => p.id === productId);
+        let validQty = Math.max(1, isNaN(qty) ? 1 : qty);
+
+        if (catalogProduct?.track_inventory && validQty > catalogProduct.stock) {
+            validQty = Math.max(1, catalogProduct.stock);
+            setErrorMessage(`Maksimal stok ${catalogProduct.name} tersedia: ${catalogProduct.stock}.`);
+            setTimeout(() => setErrorMessage(null), 3000);
+        }
+
         setCart((prev) =>
             prev.map((item) => (item.product_id === productId ? { ...item, quantity: validQty } : item))
         );
+
+        if (appliedCoupon) {
+            setAppliedCoupon(null);
+            setCouponMessage('Keranjang berubah, silakan terapkan ulang kupon.');
+        }
     };
 
     const removeFromCart = (productId: string) => {
         setCart((prev) => prev.filter((item) => item.product_id !== productId));
+        if (appliedCoupon) {
+            setAppliedCoupon(null);
+            setCouponMessage('Keranjang berubah, silakan terapkan ulang kupon.');
+        }
     };
 
     const clearCart = () => {
@@ -408,11 +443,21 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
         return acc;
     }, 0);
 
+    const jsonHeaders = () => ({
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
+    });
+
     // Refresh active shift
     const refreshActiveShift = async () => {
         if (!store) return;
         try {
-            const res = await fetch(`/shifts/active?store_id=${store.id}&register_id=${register?.id || ''}`);
+            const res = await fetch(`/shifts/active?store_id=${store.id}&register_id=${register?.id || ''}`, {
+                headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            if (!res.ok) return;
             const data = await res.json();
             setActiveShift(data.active_shift);
             setShiftSummary(data.summary);
@@ -575,10 +620,7 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
         try {
             const res = await fetch('/pos/checkout', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
-                },
+                headers: jsonHeaders(),
                 body: JSON.stringify(checkoutPayload),
             });
 
@@ -586,11 +628,12 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
             try {
                 result = await res.json();
             } catch {
-                throw new Error('Terjadi kendala koneksi server saat memproses transaksi.');
+                throw new Error(`Terjadi kendala server (HTTP ${res.status}) saat memproses transaksi.`);
             }
 
             if (!res.ok || result.status !== 'success') {
-                throw new Error(result.message || 'Gagal memproses transaksi kasir.');
+                const firstFieldError = result?.errors ? Object.values(result.errors).flat()[0] : null;
+                throw new Error((firstFieldError as string) || result.message || 'Gagal memproses transaksi kasir.');
             }
 
             // Success
@@ -603,6 +646,7 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
             setCouponInput('');
             setCouponMessage(null);
             refreshActiveShift();
+            router.reload({ only: ['catalog', 'heldOrders'] });
             if (register?.auto_print) {
                 setTimeout(() => {
                     window.print();
@@ -624,10 +668,7 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
         try {
             const res = await fetch('/pos/hold', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
-                },
+                headers: jsonHeaders(),
                 body: JSON.stringify({
                     store_id: store?.id,
                     register_id: register?.id,
@@ -641,10 +682,15 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
             });
 
             const result = await res.json();
-            if (result.status === 'success') {
-                setHeldOrders([result.held_order, ...heldOrders]);
-                setCart([]);
+            if (!res.ok || result.status !== 'success') {
+                setErrorMessage(result?.message || 'Gagal menahan antrean keranjang.');
+                return;
             }
+            setHeldOrders([result.held_order, ...heldOrders]);
+            setCart([]);
+            setAppliedCoupon(null);
+            setCouponInput('');
+            setCouponMessage(null);
         } catch (err) {
             setErrorMessage('Gagal menahan antrean keranjang.');
         }
@@ -655,21 +701,40 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
         try {
             const res = await fetch(`/pos/resume/${held.id}`, {
                 method: 'POST',
-                headers: {
-                    'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '',
-                },
+                headers: jsonHeaders(),
             });
             const result = await res.json();
-            if (result.status === 'success' && result.cart_payload?.items) {
-                setCart(result.cart_payload.items);
-                if (result.cart_payload.customer_id) {
-                    setSelectedCustomerId(result.cart_payload.customer_id);
-                }
-                setHeldOrders(heldOrders.filter((h) => h.id !== held.id));
-                setHeldModalOpen(false);
+            if (!res.ok || result.status !== 'success' || !result.cart_payload?.items) {
+                setErrorMessage(result?.message || 'Gagal mengambil keranjang yang ditahan.');
+                return;
             }
+            setCart(result.cart_payload.items);
+            if (result.cart_payload.customer_id) {
+                setSelectedCustomerId(result.cart_payload.customer_id);
+            }
+            setHeldOrders(heldOrders.filter((h) => h.id !== held.id));
+            setHeldModalOpen(false);
         } catch (err) {
             setErrorMessage('Gagal mengambil keranjang yang ditahan.');
+        }
+    };
+
+    // Delete Held Cart
+    const handleDeleteHeldCart = async (heldId: string) => {
+        if (!confirm('Hapus antrean tertahan ini?')) return;
+        try {
+            const res = await fetch(`/pos/held/${heldId}`, {
+                method: 'DELETE',
+                headers: jsonHeaders(),
+            });
+            const result = await res.json();
+            if (!res.ok || result.status !== 'success') {
+                setErrorMessage(result?.message || 'Gagal menghapus antrean tertahan.');
+                return;
+            }
+            setHeldOrders(heldOrders.filter((h) => h.id !== heldId));
+        } catch (err) {
+            setErrorMessage('Gagal menghapus antrean tertahan.');
         }
     };
 
@@ -1615,7 +1680,7 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
                                 )}
                                 {(register?.show_tax_details ?? true) && (
                                     <div className="flex justify-between">
-                                        <span>PPN (11%):</span>
+                                        <span>PPN ({store?.tax_percentage ?? 11}%):</span>
                                         <span>{formatCurrency(completedOrder.tax_amount)}</span>
                                     </div>
                                 )}
@@ -1723,6 +1788,13 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
                                             >
                                                 <PlayCircle className="w-3.5 h-3.5" />
                                                 <span>Lanjutkan</span>
+                                            </button>
+                                            <button
+                                                onClick={() => handleDeleteHeldCart(h.id)}
+                                                className="p-1.5 bg-slate-800 hover:bg-rose-600/20 text-slate-400 hover:text-rose-400 rounded-xl transition-colors"
+                                                title="Hapus antrean tertahan"
+                                            >
+                                                <Trash2 className="w-3.5 h-3.5" />
                                             </button>
                                         </div>
                                     </div>

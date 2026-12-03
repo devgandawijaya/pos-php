@@ -19,7 +19,7 @@ class RefundController extends Controller
     /**
      * Display a listing of sales refunds and returns.
      */
-    public function index(Request $request): Response
+    public function index(Request $request): Response|JsonResponse
     {
         $user = $request->user();
         $tenantId = $user->tenant_id;
@@ -52,6 +52,23 @@ class RefundController extends Controller
         $totalRestockedItems = (float) OrderRefundItem::where('tenant_id', $tenantId)->where('restock', true)->sum('quantity');
 
         $stores = Store::where('tenant_id', $tenantId)->where('is_active', true)->select('id', 'name', 'code')->get();
+
+        if ($request->is('api/*') || $request->wantsJson()) {
+            return response()->json([
+                'status' => 'success',
+                'data' => $refunds->items(),
+                'meta' => [
+                    'current_page' => $refunds->currentPage(),
+                    'last_page' => $refunds->lastPage(),
+                    'total' => $refunds->total(),
+                ],
+                'kpis' => [
+                    'total_refunds' => $totalRefundsCount,
+                    'total_refund_amount' => $totalRefundAmount,
+                    'total_restocked_items' => $totalRestockedItems,
+                ],
+            ]);
+        }
 
         return Inertia::render('Refunds/Index', [
             'refunds' => $refunds,

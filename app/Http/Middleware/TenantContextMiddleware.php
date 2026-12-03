@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Models\Store;
 use App\Models\Tenant;
+use App\Services\SubscriptionService;
 use App\Services\TenantManager;
 use Closure;
 use Illuminate\Http\Request;
@@ -12,7 +13,8 @@ use Symfony\Component\HttpFoundation\Response;
 class TenantContextMiddleware
 {
     public function __construct(
-        protected TenantManager $tenantManager
+        protected TenantManager $tenantManager,
+        protected SubscriptionService $subscriptionService
     ) {}
 
     /**
@@ -64,6 +66,33 @@ class TenantContextMiddleware
 
                 if ($tenant) {
                     $this->tenantManager->setTenant($tenant);
+
+                    // Enforce subscription/trial expiration on operational routes
+                    if (! $user->isSuperAdmin() && $this->subscriptionService->isSubscriptionExpired($tenant)) {
+                        $allowedWhenExpired = $request->is(
+                            'subscription',
+                            'subscription/*',
+                            'logout',
+                            'stores/switch',
+                            'api/v1/subscription/*',
+                            'api/v1/auth/logout',
+                            'api/v1/me',
+                            'api/v1/health'
+                        );
+
+                        if (! $allowedWhenExpired) {
+                            $message = 'Masa aktif langganan atau uji coba Anda telah berakhir. Silakan perpanjang atau upgrade paket langganan.';
+
+                            if ($request->is('api/*') || $request->expectsJson()) {
+                                return response()->json([
+                                    'status' => 'error',
+                                    'message' => $message,
+                                ], 402);
+                            }
+
+                            return redirect()->route('subscription.index')->with('error', $message);
+                        }
+                    }
                 }
 
                 // Ensure active store is populated in session if session is available

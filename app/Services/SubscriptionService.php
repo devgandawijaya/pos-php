@@ -58,9 +58,17 @@ class SubscriptionService
         $currentWarehouses = Warehouse::where('tenant_id', $tenant->id)->count();
         $currentUsers = User::where('tenant_id', $tenant->id)->count();
 
+        $isExpired = $this->isSubscriptionExpired($tenant);
+        $daysRemaining = ($subscription && $subscription->ends_at)
+            ? max(0, (int) now()->diffInDays($subscription->ends_at, false))
+            : null;
+
         return [
             'subscription' => $subscription,
             'plan' => $plan,
+            'is_expired' => $isExpired,
+            'days_remaining' => $daysRemaining,
+            'allowed_features' => $this->getAllowedFeatures($tenant),
             'stores' => [
                 'current' => $currentStores,
                 'max' => $maxStores,
@@ -200,5 +208,70 @@ class SubscriptionService
         }
 
         return $subscription;
+    }
+
+    /**
+     * Check whether a tenant's subscription/trial has expired or been cancelled.
+     * Tenants with no subscription record at all are treated as unrestricted.
+     */
+    public function isSubscriptionExpired(Tenant $tenant): bool
+    {
+        $hasAnySubscription = Subscription::where('tenant_id', $tenant->id)->exists();
+        if (! $hasAnySubscription) {
+            return false;
+        }
+
+        return $this->getActiveSubscription($tenant) === null;
+    }
+
+    /**
+     * Get the effective feature list allowed by the tenant's active subscription plan.
+     *
+     * @return array<int, string>
+     */
+    public function getAllowedFeatures(Tenant $tenant): array
+    {
+        $hasAnySubscription = Subscription::where('tenant_id', $tenant->id)->exists();
+        if (! $hasAnySubscription) {
+            return ['*'];
+        }
+
+        $subscription = $this->getActiveSubscription($tenant);
+        $plan = $subscription?->plan;
+        if (! $plan) {
+            return [];
+        }
+
+        $features = is_array($plan->features) ? $plan->features : [];
+        if ($plan->slug === 'enterprise' || in_array('all_features', $features, true)) {
+            return ['*'];
+        }
+
+        return array_values($features);
+    }
+
+    /**
+     * Determine whether a tenant has access to a given SaaS feature key.
+     */
+    public function hasFeature(Tenant $tenant, string $feature): bool
+    {
+        $allowed = $this->getAllowedFeatures($tenant);
+
+        if (in_array('*', $allowed, true)) {
+            return true;
+        }
+
+        return in_array($feature, $allowed, true);
+    }
+
+    /**
+     * Mark overdue active/trial subscriptions as expired.
+     */
+    public function expireOverdueSubscriptions(): int
+    {
+        return Subscription::whereIn('status', ['active', 'trial'])
+            ->whereNotNull('ends_at')
+            ->where('ends_at', '<=', now())
+            ->update(['status' => 'expired']);
     }
 }

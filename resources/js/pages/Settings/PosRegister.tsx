@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Head, useForm, router } from '@inertiajs/react';
+import { Head, useForm, router, usePage } from '@inertiajs/react';
 import AuthenticatedLayout from '@/layouts/AuthenticatedLayout';
+import { PageProps } from '@/types';
 import {
     Printer,
     Store as StoreIcon,
@@ -19,6 +20,9 @@ import {
     FileText,
     Sparkles,
     AlertCircle,
+    Plus,
+    Warehouse as WarehouseIcon,
+    X,
 } from 'lucide-react';
 
 interface StoreItem {
@@ -54,15 +58,56 @@ interface RegisterItem {
     is_active: boolean;
 }
 
+interface WarehouseItem {
+    id: string;
+    store_id: string;
+    code: string;
+    name: string;
+    address: string | null;
+    is_active: boolean;
+}
+
 interface Props {
     stores: StoreItem[];
     selectedStore: StoreItem;
     registers: RegisterItem[];
+    warehouses?: WarehouseItem[];
 }
 
-export default function PosRegisterSettings({ stores, selectedStore, registers }: Props) {
+export default function PosRegisterSettings({ stores, selectedStore, registers, warehouses = [] }: Props) {
+    const { auth } = usePage<PageProps>().props;
+    const canManageEntities = Boolean(
+        auth.user?.isSuperAdmin ||
+        auth.user?.roles?.some((r) => ['owner', 'company-admin'].includes(r))
+    );
     const [activeRegisterIndex, setActiveRegisterIndex] = useState(0);
     const activeRegister = registers[activeRegisterIndex] || registers[0];
+
+    const [branchModalOpen, setBranchModalOpen] = useState(false);
+    const [warehouseModalOpen, setWarehouseModalOpen] = useState(false);
+    const [registerModalOpen, setRegisterModalOpen] = useState(false);
+
+    const branchForm = useForm({
+        code: '',
+        name: '',
+        address: '',
+        phone: '',
+        tax_percentage: 11,
+    });
+
+    const warehouseForm = useForm({
+        store_id: selectedStore?.id || stores[0]?.id || '',
+        code: '',
+        name: '',
+        address: '',
+    });
+
+    const registerForm = useForm({
+        store_id: selectedStore?.id || stores[0]?.id || '',
+        code: '',
+        name: '',
+        paper_size: '80mm' as '58mm' | '80mm',
+    });
 
     const { data, setData, put, processing, errors, recentlySuccessful } = useForm({
         name: activeRegister?.name || 'Mesin Kasir Utama',
@@ -143,21 +188,63 @@ export default function PosRegisterSettings({ stores, selectedStore, registers }
                         </p>
                     </div>
 
-                    {/* Store Selector */}
-                    <div className="flex items-center gap-2 bg-slate-800 border border-slate-700/80 rounded-xl px-3 py-1.5 self-start sm:self-auto">
-                        <StoreIcon className="w-4 h-4 text-blue-400" />
-                        <span className="text-xs text-slate-400">Toko:</span>
-                        <select
-                            value={selectedStore?.id || ''}
-                            onChange={(e) => handleStoreChange(e.target.value)}
-                            className="bg-transparent text-white text-xs font-semibold focus:outline-none cursor-pointer"
-                        >
-                            {stores.map((s) => (
-                                <option key={s.id} value={s.id} className="bg-slate-900 text-white">
-                                    {s.name} ({s.code})
-                                </option>
-                            ))}
-                        </select>
+                    {/* Store Selector & Add Actions */}
+                    <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                        <div className="flex items-center gap-2 bg-slate-800 border border-slate-700/80 rounded-xl px-3 py-1.5">
+                            <StoreIcon className="w-4 h-4 text-blue-400" />
+                            <span className="text-xs text-slate-400">Toko:</span>
+                            <select
+                                value={selectedStore?.id || ''}
+                                onChange={(e) => handleStoreChange(e.target.value)}
+                                className="bg-transparent text-white text-xs font-semibold focus:outline-none cursor-pointer"
+                            >
+                                {stores.map((s) => (
+                                    <option key={s.id} value={s.id} className="bg-slate-900 text-white">
+                                        {s.name} ({s.code})
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+
+                        {canManageEntities && (
+                            <>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        branchForm.clearErrors();
+                                        setBranchModalOpen(true);
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white transition-colors"
+                                >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>Cabang</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        warehouseForm.clearErrors();
+                                        warehouseForm.setData('store_id', selectedStore?.id || stores[0]?.id || '');
+                                        setWarehouseModalOpen(true);
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white transition-colors"
+                                >
+                                    <WarehouseIcon className="w-3.5 h-3.5" />
+                                    <span>Gudang ({warehouses.length})</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        registerForm.clearErrors();
+                                        registerForm.setData('store_id', selectedStore?.id || stores[0]?.id || '');
+                                        setRegisterModalOpen(true);
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors"
+                                >
+                                    <Monitor className="w-3.5 h-3.5" />
+                                    <span>Register</span>
+                                </button>
+                            </>
+                        )}
                     </div>
                 </div>
 
@@ -690,6 +777,156 @@ export default function PosRegisterSettings({ stores, selectedStore, registers }
                     </div>
                 </div>
             </div>
+
+            {/* Modal Tambah Cabang Toko */}
+            {branchModalOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+                    <div className="w-full max-w-md bg-slate-800 border border-slate-700 rounded-2xl p-6 space-y-4 shadow-2xl">
+                        <div className="flex items-center justify-between pb-3 border-b border-slate-700">
+                            <h3 className="font-bold text-white text-base">Tambah Cabang Toko Baru</h3>
+                            <button onClick={() => setBranchModalOpen(false)} className="text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+                        </div>
+                        {(branchForm.errors as any).error && (
+                            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">{(branchForm.errors as any).error}</div>
+                        )}
+                        <form
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                branchForm.post('/settings/stores', {
+                                    onSuccess: () => {
+                                        setBranchModalOpen(false);
+                                        branchForm.reset();
+                                    },
+                                });
+                            }}
+                            className="space-y-3 text-xs"
+                        >
+                            <div>
+                                <label className="text-slate-300 font-semibold block mb-1">Kode Cabang *</label>
+                                <input type="text" required placeholder="cth: STR-02" value={branchForm.data.code} onChange={(e) => branchForm.setData('code', e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white" />
+                                {branchForm.errors.code && <p className="text-rose-400 mt-1">{branchForm.errors.code}</p>}
+                            </div>
+                            <div>
+                                <label className="text-slate-300 font-semibold block mb-1">Nama Cabang Toko *</label>
+                                <input type="text" required placeholder="cth: Cabang Bandung" value={branchForm.data.name} onChange={(e) => branchForm.setData('name', e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white" />
+                            </div>
+                            <div>
+                                <label className="text-slate-300 font-semibold block mb-1">PPN (%)</label>
+                                <input type="number" step="0.01" min="0" max="100" value={branchForm.data.tax_percentage} onChange={(e) => branchForm.setData('tax_percentage', parseFloat(e.target.value) || 0)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white" />
+                            </div>
+                            <div>
+                                <label className="text-slate-300 font-semibold block mb-1">Alamat</label>
+                                <input type="text" value={branchForm.data.address} onChange={(e) => branchForm.setData('address', e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white" />
+                            </div>
+                            <div className="flex justify-end gap-2 pt-2">
+                                <button type="button" onClick={() => setBranchModalOpen(false)} className="px-4 py-2 rounded-xl bg-slate-700 text-slate-200">Batal</button>
+                                <button type="submit" disabled={branchForm.processing} className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold">Simpan Cabang</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {/* Modal Tambah Gudang */}
+            {warehouseModalOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+                    <div className="w-full max-w-md bg-slate-800 border border-slate-700 rounded-2xl p-6 space-y-4 shadow-2xl">
+                        <div className="flex items-center justify-between pb-3 border-b border-slate-700">
+                            <h3 className="font-bold text-white text-base">Tambah Gudang Inventaris</h3>
+                            <button onClick={() => setWarehouseModalOpen(false)} className="text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+                        </div>
+                        {(warehouseForm.errors as any).error && (
+                            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">{(warehouseForm.errors as any).error}</div>
+                        )}
+                        <form
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                warehouseForm.post('/settings/warehouses', {
+                                    onSuccess: () => {
+                                        setWarehouseModalOpen(false);
+                                        warehouseForm.reset();
+                                    },
+                                });
+                            }}
+                            className="space-y-3 text-xs"
+                        >
+                            <div>
+                                <label className="text-slate-300 font-semibold block mb-1">Cabang Toko *</label>
+                                <select value={warehouseForm.data.store_id} onChange={(e) => warehouseForm.setData('store_id', e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white">
+                                    {stores.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
+                                </select>
+                            </div>
+                            <div>
+                                <label className="text-slate-300 font-semibold block mb-1">Kode Gudang *</label>
+                                <input type="text" required placeholder="cth: GDG-02" value={warehouseForm.data.code} onChange={(e) => warehouseForm.setData('code', e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white" />
+                                {warehouseForm.errors.code && <p className="text-rose-400 mt-1">{warehouseForm.errors.code}</p>}
+                            </div>
+                            <div>
+                                <label className="text-slate-300 font-semibold block mb-1">Nama Gudang *</label>
+                                <input type="text" required placeholder="cth: Gudang Stok Selatan" value={warehouseForm.data.name} onChange={(e) => warehouseForm.setData('name', e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white" />
+                            </div>
+                            <div className="flex justify-end gap-2 pt-2">
+                                <button type="button" onClick={() => setWarehouseModalOpen(false)} className="px-4 py-2 rounded-xl bg-slate-700 text-slate-200">Batal</button>
+                                <button type="submit" disabled={warehouseForm.processing} className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold">Simpan Gudang</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {/* Modal Tambah Register Kasir */}
+            {registerModalOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+                    <div className="w-full max-w-md bg-slate-800 border border-slate-700 rounded-2xl p-6 space-y-4 shadow-2xl">
+                        <div className="flex items-center justify-between pb-3 border-b border-slate-700">
+                            <h3 className="font-bold text-white text-base">Tambah Register Mesin Kasir</h3>
+                            <button onClick={() => setRegisterModalOpen(false)} className="text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+                        </div>
+                        {(registerForm.errors as any).error && (
+                            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">{(registerForm.errors as any).error}</div>
+                        )}
+                        <form
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                registerForm.post('/settings/registers', {
+                                    onSuccess: () => {
+                                        setRegisterModalOpen(false);
+                                        registerForm.reset();
+                                    },
+                                });
+                            }}
+                            className="space-y-3 text-xs"
+                        >
+                            <div>
+                                <label className="text-slate-300 font-semibold block mb-1">Cabang Toko *</label>
+                                <select value={registerForm.data.store_id} onChange={(e) => registerForm.setData('store_id', e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white">
+                                    {stores.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
+                                </select>
+                            </div>
+                            <div>
+                                <label className="text-slate-300 font-semibold block mb-1">Kode Register *</label>
+                                <input type="text" required placeholder="cth: POS-02" value={registerForm.data.code} onChange={(e) => registerForm.setData('code', e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white" />
+                                {registerForm.errors.code && <p className="text-rose-400 mt-1">{registerForm.errors.code}</p>}
+                            </div>
+                            <div>
+                                <label className="text-slate-300 font-semibold block mb-1">Nama Mesin Kasir *</label>
+                                <input type="text" required placeholder="cth: Kasir Depan 02" value={registerForm.data.name} onChange={(e) => registerForm.setData('name', e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white" />
+                            </div>
+                            <div>
+                                <label className="text-slate-300 font-semibold block mb-1">Ukuran Kertas</label>
+                                <select value={registerForm.data.paper_size} onChange={(e) => registerForm.setData('paper_size', e.target.value as '58mm' | '80mm')} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white">
+                                    <option value="80mm">80mm (Standar POS)</option>
+                                    <option value="58mm">58mm (Mini/Portable)</option>
+                                </select>
+                            </div>
+                            <div className="flex justify-end gap-2 pt-2">
+                                <button type="button" onClick={() => setRegisterModalOpen(false)} className="px-4 py-2 rounded-xl bg-slate-700 text-slate-200">Batal</button>
+                                <button type="submit" disabled={registerForm.processing} className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold">Simpan Register</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
         </AuthenticatedLayout>
     );
 }

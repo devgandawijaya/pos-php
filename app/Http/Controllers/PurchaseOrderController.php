@@ -13,6 +13,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -59,19 +60,19 @@ class PurchaseOrderController extends Controller
      */
     public function store(Request $request): RedirectResponse
     {
+        $tenantId = auth()->user()->tenant_id;
+
         $validated = $request->validate([
-            'supplier_id' => ['required', 'uuid', 'exists:suppliers,id'],
-            'warehouse_id' => ['required', 'uuid', 'exists:warehouses,id'],
+            'supplier_id' => ['required', 'uuid', Rule::exists('suppliers', 'id')->where('tenant_id', $tenantId)],
+            'warehouse_id' => ['required', 'uuid', Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
             'order_date' => ['required', 'date'],
             'expected_date' => ['nullable', 'date'],
             'notes' => ['nullable', 'string', 'max:500'],
             'items' => ['required', 'array', 'min:1'],
-            'items.*.product_id' => ['required', 'uuid', 'exists:products,id'],
+            'items.*.product_id' => ['required', 'uuid', Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
             'items.*.quantity' => ['required', 'numeric', 'min:0.01'],
             'items.*.unit_cost' => ['required', 'numeric', 'min:0'],
         ]);
-
-        $tenantId = auth()->user()->tenant_id;
 
         DB::transaction(function () use ($validated, $tenantId) {
             $poNumber = 'PO-'.date('Ymd').'-'.strtoupper(Str::random(4));
@@ -122,10 +123,12 @@ class PurchaseOrderController extends Controller
      */
     public function receive(Request $request, PurchaseOrder $po, InventoryService $inventoryService): RedirectResponse
     {
+        $tenantId = auth()->user()->tenant_id;
+
         $validated = $request->validate([
             'notes' => ['nullable', 'string', 'max:255'],
             'items' => ['required', 'array', 'min:1'],
-            'items.*.purchase_order_item_id' => ['required', 'uuid', 'exists:purchase_order_items,id'],
+            'items.*.purchase_order_item_id' => ['required', 'uuid', Rule::exists('purchase_order_items', 'id')->where('tenant_id', $tenantId)],
             'items.*.quantity_received' => ['required', 'numeric', 'min:0'],
         ]);
 

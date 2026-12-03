@@ -12,6 +12,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -52,16 +53,16 @@ class StockTransferController extends Controller
      */
     public function store(Request $request): RedirectResponse
     {
+        $tenantId = auth()->user()->tenant_id;
+
         $validated = $request->validate([
-            'source_warehouse_id' => ['required', 'uuid', 'exists:warehouses,id'],
-            'destination_warehouse_id' => ['required', 'uuid', 'exists:warehouses,id', 'different:source_warehouse_id'],
+            'source_warehouse_id' => ['required', 'uuid', Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
+            'destination_warehouse_id' => ['required', 'uuid', Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId), 'different:source_warehouse_id'],
             'notes' => ['nullable', 'string', 'max:500'],
             'items' => ['required', 'array', 'min:1'],
-            'items.*.product_id' => ['required', 'uuid', 'exists:products,id'],
+            'items.*.product_id' => ['required', 'uuid', Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
             'items.*.quantity' => ['required', 'numeric', 'min:0.01'],
         ]);
-
-        $tenantId = auth()->user()->tenant_id;
 
         DB::transaction(function () use ($validated, $tenantId) {
             $transferNumber = 'TRF-'.date('Ymd').'-'.strtoupper(Str::random(4));
@@ -118,7 +119,12 @@ class StockTransferController extends Controller
             return back()->withErrors(['error' => 'Hanya transfer Dalam Pengiriman (In Transit) yang dapat diterima.']);
         }
 
-        $receivedQuantities = $request->input('received_quantities', []);
+        $validated = $request->validate([
+            'received_quantities' => ['nullable', 'array'],
+            'received_quantities.*' => ['numeric', 'min:0'],
+        ]);
+
+        $receivedQuantities = $validated['received_quantities'] ?? [];
 
         try {
             $inventoryService->receiveTransfer($transfer, $receivedQuantities, auth()->id());

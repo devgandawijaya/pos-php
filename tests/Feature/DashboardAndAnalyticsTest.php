@@ -6,6 +6,7 @@ use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\Register;
+use App\Models\Role;
 use App\Models\StockBalance;
 use App\Models\Store;
 use App\Models\Tenant;
@@ -91,6 +92,8 @@ class DashboardAndAnalyticsTest extends TestCase
             'password' => bcrypt('password'),
             'status' => 'active',
         ]);
+        $ownerRole = Role::firstOrCreate(['slug' => 'owner', 'tenant_id' => null], ['name' => 'Owner', 'is_system' => true]);
+        $this->user->assignRole($ownerRole);
         $this->user->stores()->syncWithoutDetaching([
             $this->storeA->id => ['is_default' => true, 'tenant_id' => $this->tenant->id],
             $this->storeB->id => ['is_default' => false, 'tenant_id' => $this->tenant->id],

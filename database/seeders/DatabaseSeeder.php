@@ -130,8 +130,9 @@ class DatabaseSeeder extends Seeder
                 'store.view', 'register.manage', 'pos.terminal.access', 'pos.sale.create', 'pos.sale.hold_resume',
                 'pos.sale.void', 'pos.sale.refund', 'pos.discount.apply', 'pos.discount.override',
                 'shift.open', 'shift.close', 'shift.variance.approve', 'shift.cash_movement',
-                'product.view', 'customer.view', 'customer.manage', 'supplier.view',
-                'inventory.view', 'inventory.transfer', 'inventory.stock_opname',
+                'product.view', 'product.create_update', 'product.pricing.update',
+                'customer.view', 'customer.manage', 'supplier.view', 'supplier.manage',
+                'inventory.view', 'inventory.adjust', 'inventory.transfer', 'inventory.stock_opname', 'purchase.order.manage',
                 'reports.sales.view',
             ])->pluck('id')
         );
@@ -155,8 +156,8 @@ class DatabaseSeeder extends Seeder
         );
         $roleInventoryStaff->permissions()->sync(
             Permission::whereIn('name', [
-                'store.view', 'product.view', 'supplier.view',
-                'inventory.view', 'inventory.transfer', 'inventory.stock_opname',
+                'store.view', 'product.view', 'supplier.view', 'supplier.manage',
+                'inventory.view', 'inventory.adjust', 'inventory.transfer', 'inventory.stock_opname', 'purchase.order.manage',
             ])->pluck('id')
         );
 

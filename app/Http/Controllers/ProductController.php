@@ -9,6 +9,7 @@ use App\Models\Unit;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -63,9 +64,9 @@ class ProductController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'sku' => ['required', 'string', 'max:50', 'unique:products,sku,NULL,id,tenant_id,'.$tenantId],
             'barcode' => ['nullable', 'string', 'max:100'],
-            'category_id' => ['nullable', 'uuid', 'exists:product_categories,id'],
-            'brand_id' => ['nullable', 'uuid', 'exists:brands,id'],
-            'unit_id' => ['required', 'uuid', 'exists:units,id'],
+            'category_id' => ['nullable', 'uuid', Rule::exists('product_categories', 'id')->where('tenant_id', $tenantId)],
+            'brand_id' => ['nullable', 'uuid', Rule::exists('brands', 'id')->where('tenant_id', $tenantId)],
+            'unit_id' => ['required', 'uuid', Rule::exists('units', 'id')->where('tenant_id', $tenantId)],
             'purchase_cost' => ['required', 'numeric', 'min:0'],
             'selling_price' => ['required', 'numeric', 'min:0'],
             'image' => ['nullable', 'image', 'mimes:jpeg,png,jpg,webp,gif,svg', 'max:5120'],
@@ -99,9 +100,9 @@ class ProductController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'sku' => ['required', 'string', 'max:50', 'unique:products,sku,'.$product->id.',id,tenant_id,'.$tenantId],
             'barcode' => ['nullable', 'string', 'max:100'],
-            'category_id' => ['nullable', 'uuid', 'exists:product_categories,id'],
-            'brand_id' => ['nullable', 'uuid', 'exists:brands,id'],
-            'unit_id' => ['required', 'uuid', 'exists:units,id'],
+            'category_id' => ['nullable', 'uuid', Rule::exists('product_categories', 'id')->where('tenant_id', $tenantId)],
+            'brand_id' => ['nullable', 'uuid', Rule::exists('brands', 'id')->where('tenant_id', $tenantId)],
+            'unit_id' => ['required', 'uuid', Rule::exists('units', 'id')->where('tenant_id', $tenantId)],
             'purchase_cost' => ['required', 'numeric', 'min:0'],
             'selling_price' => ['required', 'numeric', 'min:0'],
             'image' => ['nullable', 'image', 'mimes:jpeg,png,jpg,webp,gif,svg', 'max:5120'],

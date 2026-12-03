@@ -10,6 +10,8 @@ use App\Services\InventoryService;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -47,6 +49,20 @@ class InventoryController extends Controller
 
         $balances = $balanceQuery->orderBy('product_id')->paginate(15)->withQueryString();
 
+        // Warehouse-wide KPIs (calculated in SQL across all matching records, not just current page)
+        $kpiQuery = StockBalance::query()
+            ->join('products', 'stock_balances.product_id', '=', 'products.id')
+            ->when($selectedWarehouseId, fn ($q) => $q->where('stock_balances.warehouse_id', $selectedWarehouseId));
+
+        $totalValuation = (float) ((clone $kpiQuery)
+            ->selectRaw('COALESCE(SUM(stock_balances.quantity * products.purchase_cost), 0) as total_valuation')
+            ->value('total_valuation') ?? 0);
+
+        $lowStockCount = (int) StockBalance::query()
+            ->when($selectedWarehouseId, fn ($q) => $q->where('warehouse_id', $selectedWarehouseId))
+            ->whereColumn('quantity', '<=', 'min_stock_alert')
+            ->count();
+
         // Recent immutable stock ledger movements
         $movements = InventoryMovement::with([
             'product:id,name,sku',
@@ -68,6 +84,10 @@ class InventoryController extends Controller
             'movements' => $movements,
             'warehouses' => $warehouses,
             'products' => $products,
+            'kpis' => [
+                'total_valuation' => $totalValuation,
+                'low_stock_count' => $lowStockCount,
+            ],
             'filters' => [
                 'warehouse_id' => $selectedWarehouseId,
                 'search' => $request->input('search'),
@@ -81,9 +101,11 @@ class InventoryController extends Controller
      */
     public function adjust(Request $request, InventoryService $inventoryService): RedirectResponse
     {
+        $tenantId = auth()->user()->tenant_id;
+
         $validated = $request->validate([
-            'warehouse_id' => ['required', 'uuid', 'exists:warehouses,id'],
-            'product_id' => ['required', 'uuid', 'exists:products,id'],
+            'warehouse_id' => ['required', 'uuid', Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
+            'product_id' => ['required', 'uuid', Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
             'type' => ['required', 'in:in,out'],
             'quantity' => ['required', 'numeric', 'min:0.01'],
             'reason' => ['required', 'string', 'max:50'],

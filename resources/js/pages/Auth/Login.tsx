@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useForm, Head, Link } from '@inertiajs/react';
 import GuestLayout from '@/layouts/GuestLayout';
-import { LogIn, Key, Mail, Sparkles } from 'lucide-react';
+import { LogIn, Key, Mail, Sparkles, AlertCircle } from 'lucide-react';
 
 export default function Login() {
+    const [rateLimitError, setRateLimitError] = useState<string | null>(null);
     const { data, setData, post, processing, errors, reset } = useForm({
         email: 'owner@retailjaya.test',
         password: 'password',
@@ -12,7 +13,15 @@ export default function Login() {
 
     const submit = (e: React.FormEvent) => {
         e.preventDefault();
+        setRateLimitError(null);
         post('/login', {
+            onHttpException: (response) => {
+                if (response.status === 429) {
+                    const msg = (response.data as any)?.message || 'Terlalu banyak percobaan login. Silakan tunggu 1 menit.';
+                    setRateLimitError(msg);
+                    return false;
+                }
+            },
             onFinish: () => reset('password'),
         });
     };
@@ -33,6 +42,12 @@ export default function Login() {
             <Head title="Login Akun - RIPos (Republik Indonesia POS)" />
 
             <form onSubmit={submit} className="space-y-4">
+                {rateLimitError && (
+                    <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 flex-shrink-0 text-rose-400" />
+                        <span>{rateLimitError}</span>
+                    </div>
+                )}
                 {/* Email Field */}
                 <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1.5">

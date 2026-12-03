@@ -24,12 +24,22 @@ export interface Store {
     taxPercentage?: string | number;
 }
 
+export interface SubscriptionStatusInfo {
+    isExpired: boolean;
+    planSlug?: string | null;
+    planName?: string | null;
+    status?: string | null;
+    endsAt?: string | null;
+}
+
 export interface Auth {
     user: User | null;
     tenant: Tenant | null;
     allTenants?: Array<{ id: string; name: string; slug: string }>;
     activeStore: Store | null;
     availableStores: Store[];
+    planFeatures?: string[];
+    subscriptionStatus?: SubscriptionStatusInfo | null;
 }
 
 export interface FlashMessages {

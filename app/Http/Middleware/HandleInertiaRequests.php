@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Models\Store;
 use App\Models\Tenant;
+use App\Services\SubscriptionService;
 use App\Services\TenantManager;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -42,16 +43,42 @@ class HandleInertiaRequests extends Middleware
         $tenantManager = app(TenantManager::class);
         $tenant = $tenantManager->getTenant();
 
-        $activeStoreId = $request->session()->get('active_store_id');
+        $activeStoreId = $request->hasSession() ? $request->session()->get('active_store_id') : null;
         $activeStore = null;
+        $availableStores = [];
+        $planFeatures = ['*'];
+        $subscriptionStatus = null;
 
         if ($user) {
+            $user->loadMissing('roles.permissions');
+
+            $isSuperAdmin = $user->isSuperAdmin();
+            if ($tenant && ! $isSuperAdmin) {
+                $subscriptionService = app(SubscriptionService::class);
+                $planFeatures = $subscriptionService->getAllowedFeatures($tenant);
+                $activeSub = $subscriptionService->getActiveSubscription($tenant);
+                $subscriptionStatus = [
+                    'isExpired' => $subscriptionService->isSubscriptionExpired($tenant),
+                    'planSlug' => $activeSub?->plan?->slug,
+                    'planName' => $activeSub?->plan?->name,
+                    'status' => $activeSub?->status,
+                    'endsAt' => $activeSub?->ends_at?->toIso8601String(),
+                ];
+            }
+            $availableStores = $isSuperAdmin
+                ? ($tenant
+                    ? Store::where('tenant_id', $tenant->id)->where('is_active', true)->select('id', 'code', 'name', 'tax_percentage')->get()
+                    : Store::where('is_active', true)->select('id', 'code', 'name', 'tax_percentage')->get())
+                : ($user->isTenantOwner() || $user->hasRole('company-admin')
+                    ? Store::where('tenant_id', $user->tenant_id)->where('is_active', true)->select('id', 'code', 'name', 'tax_percentage')->get()
+                    : $user->stores()->where('is_active', true)->select('stores.id', 'stores.code', 'stores.name', 'stores.tax_percentage')->get());
+
             if ($activeStoreId) {
-                $activeStore = Store::find($activeStoreId);
+                $activeStore = $availableStores->firstWhere('id', $activeStoreId);
             }
             if (! $activeStore) {
-                $activeStore = $user->defaultStore() ?? ($tenant ? Store::where('tenant_id', $tenant->id)->first() : null);
-                if ($activeStore) {
+                $activeStore = $availableStores->first() ?? $user->defaultStore();
+                if ($activeStore && $request->hasSession()) {
                     $request->session()->put('active_store_id', $activeStore->id);
                 }
             }
@@ -87,13 +114,13 @@ class HandleInertiaRequests extends Middleware
                     'name' => $activeStore->name,
                     'taxPercentage' => $activeStore->tax_percentage,
                 ] : null,
-                'availableStores' => $user ? (
-                    $user->isSuperAdmin()
-                        ? ($tenant ? Store::where('tenant_id', $tenant->id)->where('is_active', true)->select('id', 'code', 'name')->get() : Store::where('is_active', true)->select('id', 'code', 'name')->get())
-                        : ($user->isTenantOwner() || $user->hasRole('company-admin')
-                            ? Store::where('is_active', true)->select('id', 'code', 'name')->get()
-                            : $user->stores()->where('is_active', true)->select('stores.id', 'stores.code', 'stores.name')->get())
-                ) : [],
+                'availableStores' => collect($availableStores)->map(fn ($s) => [
+                    'id' => $s->id,
+                    'code' => $s->code,
+                    'name' => $s->name,
+                ])->values(),
+                'planFeatures' => $planFeatures,
+                'subscriptionStatus' => $subscriptionStatus,
             ],
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),

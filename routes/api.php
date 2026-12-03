@@ -104,8 +104,10 @@ Route::prefix('v1')->middleware('throttle:api')->group(function () {
         Route::get('/customers', function (Request $request) {
             $query = Customer::with('customerGroup:id,name,discount_percentage');
             if ($search = $request->query('search')) {
-                $query->where('name', 'ilike', "%{$search}%")
-                    ->orWhere('phone', 'ilike', "%{$search}%");
+                $query->where(function ($q) use ($search) {
+                    $q->where('name', 'ilike', "%{$search}%")
+                        ->orWhere('phone', 'ilike', "%{$search}%");
+                });
             }
 
             return response()->json($query->paginate(20));
@@ -118,7 +120,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function () {
             }
 
             return response()->json($query->paginate(20));
-        });
+        })->middleware('role:owner,company-admin,store-manager,inventory-staff');
 
         Route::get('/categories', function () {
             return response()->json(['categories' => ProductCategory::where('is_active', true)->get()]);
@@ -133,11 +135,14 @@ Route::prefix('v1')->middleware('throttle:api')->group(function () {
         });
 
         // Phase 3: Inventory APIs
-        Route::get('/inventory/balances', [InventoryApiController::class, 'balances']);
-        Route::get('/inventory/movements', [InventoryApiController::class, 'movements']);
-        Route::post('/inventory/adjust', [InventoryApiController::class, 'adjust']);
-        Route::get('/inventory/transfers', [InventoryApiController::class, 'transfers']);
-        Route::get('/inventory/purchase-orders', [InventoryApiController::class, 'purchaseOrders']);
+        Route::middleware('role:owner,company-admin,store-manager,inventory-staff')->group(function () {
+            Route::get('/inventory/balances', [InventoryApiController::class, 'balances']);
+            Route::get('/inventory/movements', [InventoryApiController::class, 'movements']);
+            Route::post('/inventory/adjust', [InventoryApiController::class, 'adjust']);
+            Route::get('/inventory/transfers', [InventoryApiController::class, 'transfers'])
+                ->middleware('plan.feature:multi_warehouse');
+            Route::get('/inventory/purchase-orders', [InventoryApiController::class, 'purchaseOrders']);
+        });
 
         // Phase 4: POS APIs
         Route::post('/pos/checkout', [PosController::class, 'checkout'])->middleware('throttle:pos-checkout');
@@ -149,28 +154,39 @@ Route::prefix('v1')->middleware('throttle:api')->group(function () {
         Route::get('/shifts/active', [ShiftController::class, 'active']);
         Route::post('/shifts/{shift}/cash-movement', [ShiftController::class, 'cashMovement']);
         Route::post('/shifts/{shift}/close', [ShiftController::class, 'close']);
-        Route::post('/shifts/{shift}/approve', [ShiftController::class, 'approve']);
+        Route::post('/shifts/{shift}/approve', [ShiftController::class, 'approve'])
+            ->middleware('role:owner,company-admin,store-manager,supervisor');
         Route::get('/shifts/{shift}/report', [ShiftController::class, 'report']);
 
         // Phase 6: Promotions & Refunds APIs
-        Route::post('/promotions/validate', [PromotionController::class, 'validateCoupon']);
-        Route::get('/promotions', [PromotionController::class, 'index']);
-        Route::post('/promotions', [PromotionController::class, 'store']);
-        Route::get('/refunds', [RefundController::class, 'index']);
-        Route::get('/refunds/lookup-order', [RefundController::class, 'lookupOrder']);
-        Route::post('/refunds', [RefundController::class, 'store']);
-        Route::get('/refunds/{refund}', [RefundController::class, 'show']);
+        Route::post('/promotions/validate', [PromotionController::class, 'validateCoupon'])
+            ->middleware('plan.feature:promotions');
+        Route::middleware(['role:owner,company-admin,store-manager', 'plan.feature:promotions'])->group(function () {
+            Route::get('/promotions', [PromotionController::class, 'index']);
+            Route::post('/promotions', [PromotionController::class, 'store']);
+        });
+        Route::middleware('role:owner,company-admin,store-manager,supervisor')->group(function () {
+            Route::get('/refunds', [RefundController::class, 'index']);
+            Route::get('/refunds/lookup-order', [RefundController::class, 'lookupOrder']);
+            Route::post('/refunds', [RefundController::class, 'store']);
+            Route::get('/refunds/{refund}', [RefundController::class, 'show']);
+        });
 
         // Phase 7: Analytics APIs
-        Route::get('/analytics/summary', [AnalyticsApiController::class, 'summary']);
-        Route::get('/analytics/sales-trend', [AnalyticsApiController::class, 'salesTrend']);
-        Route::get('/analytics/top-products', [AnalyticsApiController::class, 'topProducts']);
-        Route::get('/analytics/payment-methods', [AnalyticsApiController::class, 'paymentMethods']);
+        Route::middleware('role:owner,company-admin,store-manager,supervisor')->group(function () {
+            Route::get('/analytics/summary', [AnalyticsApiController::class, 'summary']);
+            Route::get('/analytics/sales-trend', [AnalyticsApiController::class, 'salesTrend']);
+            Route::get('/analytics/top-products', [AnalyticsApiController::class, 'topProducts']);
+            Route::get('/analytics/payment-methods', [AnalyticsApiController::class, 'paymentMethods']);
+        });
 
         // Phase 8: Subscription APIs
-        Route::get('/subscription/usage', [SubscriptionApiController::class, 'usage']);
-        Route::get('/subscription/plans', [SubscriptionApiController::class, 'plans']);
-        Route::post('/subscription/upgrade', [SubscriptionApiController::class, 'upgrade']);
+        Route::middleware('role:owner,company-admin')->group(function () {
+            Route::get('/subscription/usage', [SubscriptionApiController::class, 'usage']);
+            Route::get('/subscription/plans', [SubscriptionApiController::class, 'plans']);
+        });
+        Route::post('/subscription/upgrade', [SubscriptionApiController::class, 'upgrade'])
+            ->middleware('role:owner');
     });
 
     // Payment Gateway Webhooks (External Callback)

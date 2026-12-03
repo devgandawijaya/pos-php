@@ -28,30 +28,55 @@ Route::middleware('guest')->group(function () {
     Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:auth-login')->name('register.submit');
 });
 
-Route::middleware(['auth', 'tenant'])->group(function () {
+Route::middleware(['auth'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
     Route::post('/stores/switch', [AuthController::class, 'switchStore'])->name('stores.switch');
 
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
-    Route::get('/analytics/export', [DashboardController::class, 'export'])->name('analytics.export');
+    Route::get('/analytics/export', [DashboardController::class, 'export'])
+        ->middleware(['role:owner,company-admin,store-manager', 'plan.feature:advanced_reports'])
+        ->name('analytics.export');
 
     // Phase 2: Master Data
-    Route::resource('products', ProductController::class)->except(['create', 'show', 'edit']);
-    Route::resource('customers', CustomerController::class)->except(['create', 'show', 'edit']);
-    Route::resource('suppliers', SupplierController::class)->except(['create', 'show', 'edit']);
+    Route::get('/products', [ProductController::class, 'index'])->name('products.index');
+    Route::middleware('role:owner,company-admin,store-manager')->group(function () {
+        Route::post('/products', [ProductController::class, 'store'])->name('products.store');
+        Route::put('/products/{product}', [ProductController::class, 'update'])->name('products.update');
+        Route::delete('/products/{product}', [ProductController::class, 'destroy'])->name('products.destroy');
+    });
+
+    Route::get('/customers', [CustomerController::class, 'index'])->name('customers.index');
+    Route::middleware(['role:owner,company-admin,store-manager,supervisor', 'plan.feature:crm'])->group(function () {
+        Route::post('/customers', [CustomerController::class, 'store'])->name('customers.store');
+        Route::put('/customers/{customer}', [CustomerController::class, 'update'])->name('customers.update');
+        Route::delete('/customers/{customer}', [CustomerController::class, 'destroy'])->name('customers.destroy');
+    });
+
+    Route::get('/suppliers', [SupplierController::class, 'index'])
+        ->middleware('role:owner,company-admin,store-manager,inventory-staff')
+        ->name('suppliers.index');
+    Route::middleware('role:owner,company-admin,store-manager,inventory-staff')->group(function () {
+        Route::post('/suppliers', [SupplierController::class, 'store'])->name('suppliers.store');
+        Route::put('/suppliers/{supplier}', [SupplierController::class, 'update'])->name('suppliers.update');
+        Route::delete('/suppliers/{supplier}', [SupplierController::class, 'destroy'])->name('suppliers.destroy');
+    });
 
     // Phase 3: Inventory & Purchasing
-    Route::get('/inventory', [InventoryController::class, 'index'])->name('inventory.index');
-    Route::post('/inventory/adjust', [InventoryController::class, 'adjust'])->name('inventory.adjust');
+    Route::middleware('role:owner,company-admin,store-manager,inventory-staff')->group(function () {
+        Route::get('/inventory', [InventoryController::class, 'index'])->name('inventory.index');
+        Route::post('/inventory/adjust', [InventoryController::class, 'adjust'])->name('inventory.adjust');
 
-    Route::get('/stock-transfers', [StockTransferController::class, 'index'])->name('stock-transfers.index');
-    Route::post('/stock-transfers', [StockTransferController::class, 'store'])->name('stock-transfers.store');
-    Route::post('/stock-transfers/{transfer}/dispatch', [StockTransferController::class, 'dispatchTransfer'])->name('stock-transfers.dispatch');
-    Route::post('/stock-transfers/{transfer}/receive', [StockTransferController::class, 'receiveTransfer'])->name('stock-transfers.receive');
+        Route::middleware('plan.feature:multi_warehouse')->group(function () {
+            Route::get('/stock-transfers', [StockTransferController::class, 'index'])->name('stock-transfers.index');
+            Route::post('/stock-transfers', [StockTransferController::class, 'store'])->name('stock-transfers.store');
+            Route::post('/stock-transfers/{transfer}/dispatch', [StockTransferController::class, 'dispatchTransfer'])->name('stock-transfers.dispatch');
+            Route::post('/stock-transfers/{transfer}/receive', [StockTransferController::class, 'receiveTransfer'])->name('stock-transfers.receive');
+        });
 
-    Route::get('/purchase-orders', [PurchaseOrderController::class, 'index'])->name('purchase-orders.index');
-    Route::post('/purchase-orders', [PurchaseOrderController::class, 'store'])->name('purchase-orders.store');
-    Route::post('/purchase-orders/{po}/receive', [PurchaseOrderController::class, 'receive'])->name('purchase-orders.receive');
+        Route::get('/purchase-orders', [PurchaseOrderController::class, 'index'])->name('purchase-orders.index');
+        Route::post('/purchase-orders', [PurchaseOrderController::class, 'store'])->name('purchase-orders.store');
+        Route::post('/purchase-orders/{po}/receive', [PurchaseOrderController::class, 'receive'])->name('purchase-orders.receive');
+    });
 
     // Phase 4: Core POS Engine
     Route::get('/pos', [PosController::class, 'terminal'])->name('pos.terminal');
@@ -67,31 +92,52 @@ Route::middleware(['auth', 'tenant'])->group(function () {
     Route::get('/shifts/active', [ShiftController::class, 'active'])->name('shifts.active');
     Route::post('/shifts/{shift}/cash-movement', [ShiftController::class, 'cashMovement'])->name('shifts.cash-movement');
     Route::post('/shifts/{shift}/close', [ShiftController::class, 'close'])->name('shifts.close');
-    Route::post('/shifts/{shift}/approve', [ShiftController::class, 'approve'])->name('shifts.approve');
+    Route::post('/shifts/{shift}/approve', [ShiftController::class, 'approve'])
+        ->middleware('role:owner,company-admin,store-manager,supervisor')
+        ->name('shifts.approve');
     Route::get('/shifts/{shift}/report', [ShiftController::class, 'report'])->name('shifts.report');
 
     // Phase 6: Promotions & After-Sales
-    Route::resource('promotions', PromotionController::class)->except(['create', 'show', 'edit']);
-    Route::post('/promotions/validate', [PromotionController::class, 'validateCoupon'])->name('promotions.validate');
+    Route::post('/promotions/validate', [PromotionController::class, 'validateCoupon'])
+        ->middleware('plan.feature:promotions')
+        ->name('promotions.validate');
+    Route::middleware(['role:owner,company-admin,store-manager', 'plan.feature:promotions'])->group(function () {
+        Route::resource('promotions', PromotionController::class)->except(['create', 'show', 'edit']);
+    });
 
-    Route::get('/refunds', [RefundController::class, 'index'])->name('refunds.index');
-    Route::get('/refunds/lookup-order', [RefundController::class, 'lookupOrder'])->name('refunds.lookup');
-    Route::post('/refunds', [RefundController::class, 'store'])->name('refunds.store');
-    Route::get('/refunds/{refund}', [RefundController::class, 'show'])->name('refunds.show');
+    Route::middleware('role:owner,company-admin,store-manager,supervisor')->group(function () {
+        Route::get('/refunds', [RefundController::class, 'index'])->name('refunds.index');
+        Route::get('/refunds/lookup-order', [RefundController::class, 'lookupOrder'])->name('refunds.lookup');
+        Route::post('/refunds', [RefundController::class, 'store'])->name('refunds.store');
+        Route::get('/refunds/{refund}', [RefundController::class, 'show'])->name('refunds.show');
+    });
 
     // Phase 8: SaaS Subscriptions & Billing
-    Route::get('/subscription', [SubscriptionController::class, 'index'])->name('subscription.index');
-    Route::post('/subscription/upgrade', [SubscriptionController::class, 'upgrade'])->name('subscription.upgrade');
+    Route::middleware('role:owner,company-admin')->group(function () {
+        Route::get('/subscription', [SubscriptionController::class, 'index'])->name('subscription.index');
 
-    // User & Staff Management
-    Route::resource('users', UserController::class)->except(['create', 'show', 'edit']);
+        // User & Staff Management
+        Route::resource('users', UserController::class)->except(['create', 'show', 'edit']);
+    });
+
+    Route::post('/subscription/upgrade', [SubscriptionController::class, 'upgrade'])
+        ->middleware('role:owner')
+        ->name('subscription.upgrade');
 
     // Cash Register & Receipt Settings
-    Route::get('/settings/registers', [RegisterSettingController::class, 'index'])->name('settings.registers.index');
-    Route::put('/settings/registers/{register}', [RegisterSettingController::class, 'update'])->name('settings.registers.update');
+    Route::middleware('role:owner,company-admin,store-manager')->group(function () {
+        Route::get('/settings/registers', [RegisterSettingController::class, 'index'])->name('settings.registers.index');
+        Route::put('/settings/registers/{register}', [RegisterSettingController::class, 'update'])->name('settings.registers.update');
+    });
+
+    Route::middleware('role:owner,company-admin')->group(function () {
+        Route::post('/settings/stores', [RegisterSettingController::class, 'storeBranch'])->name('settings.stores.store');
+        Route::post('/settings/warehouses', [RegisterSettingController::class, 'storeWarehouse'])->name('settings.warehouses.store');
+        Route::post('/settings/registers', [RegisterSettingController::class, 'storeRegister'])->name('settings.registers.store');
+    });
 
     // Platform Super Admin
-    Route::prefix('admin')->name('admin.')->group(function () {
+    Route::prefix('admin')->name('admin.')->middleware('role:super-admin')->group(function () {
         Route::get('/tenants', [TenantManagementController::class, 'index'])->name('tenants.index');
         Route::post('/tenants/switch', [TenantManagementController::class, 'switchTenant'])->name('tenants.switch');
         Route::post('/tenants/{tenant}/plan', [TenantManagementController::class, 'updatePlan'])->name('tenants.plan');

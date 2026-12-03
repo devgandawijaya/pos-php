@@ -71,12 +71,18 @@ class RefundService
             // Generate Sequential Refund Number: REF/{STORE_CODE}/{YYYYMMDD}/{SEQUENCE}
             $datePrefix = date('Ymd');
             $storeCode = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $store->code ?? 'STORE'));
-            $todayRefundsCount = OrderRefund::where('tenant_id', $tenantId)
+            $refundPrefix = "REF/{$storeCode}/{$datePrefix}/";
+            $latestRefundNumber = OrderRefund::where('tenant_id', $tenantId)
                 ->where('store_id', $store->id)
-                ->whereDate('created_at', now()->toDateString())
-                ->count();
-            $sequence = str_pad($todayRefundsCount + 1, 4, '0', STR_PAD_LEFT);
-            $refundNumber = "REF/{$storeCode}/{$datePrefix}/{$sequence}";
+                ->where('refund_number', 'like', $refundPrefix.'%')
+                ->lockForUpdate()
+                ->orderByDesc('refund_number')
+                ->value('refund_number');
+            $nextSeq = $latestRefundNumber
+                ? ((int) substr($latestRefundNumber, strlen($refundPrefix))) + 1
+                : 1;
+            $sequence = str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
+            $refundNumber = $refundPrefix.$sequence;
 
             $refund = OrderRefund::create([
                 'tenant_id' => $tenantId,

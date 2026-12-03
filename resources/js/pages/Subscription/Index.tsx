@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import AuthenticatedLayout from '@/layouts/AuthenticatedLayout';
+import { PageProps } from '@/types';
 import {
     CreditCard,
     CheckCircle2,
@@ -48,11 +49,29 @@ interface SubscriptionUsage {
         auto_renew: boolean;
     } | null;
     plan: SubscriptionPlan | null;
+    is_expired?: boolean;
+    days_remaining?: number | null;
+    allowed_features?: string[];
     stores: QuotaItem;
     registers: QuotaItem;
     warehouses: QuotaItem;
     users: QuotaItem;
 }
+
+const FEATURE_LABELS: Record<string, string> = {
+    pos: 'Terminal Kasir POS & Shift',
+    inventory: 'Stok & Mutasi Gudang',
+    basic_reports: 'Dashboard Laporan Penjualan',
+    multi_store: 'Manajemen Multi-Cabang Toko',
+    multi_warehouse: 'Transfer Stok Antar Gudang',
+    advanced_reports: 'Export CSV & Analitik Lanjutan',
+    crm: 'Pelanggan, Grup & Poin Loyalty',
+    promotions: 'Promosi, Kupon & Buy X Get Y',
+    all_features: 'Seluruh Fitur Platform Tanpa Batas',
+    dedicated_db_ready: 'Siap Infrastruktur Database Dedicated',
+    custom_integration: 'Integrasi API & Webhook Kustom',
+    priority_support: 'Dukungan Teknis Prioritas 24/7',
+};
 
 interface Props {
     usage: SubscriptionUsage;
@@ -61,6 +80,8 @@ interface Props {
 }
 
 export default function SubscriptionIndex({ usage, plans, current_plan_id }: Props) {
+    const { auth } = usePage<PageProps>().props;
+    const canUpgradePlan = Boolean(auth.user?.isSuperAdmin || auth.user?.roles?.includes('owner'));
     const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
     const [selectedPlanForUpgrade, setSelectedPlanForUpgrade] = useState<SubscriptionPlan | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -344,19 +365,27 @@ export default function SubscriptionIndex({ usage, plans, current_plan_id }: Pro
                                             {Array.isArray(plan.features) && plan.features.map((feat, fidx) => (
                                                 <div key={fidx} className="flex items-center gap-2 text-slate-400">
                                                     <CheckCircle2 className="w-4 h-4 text-indigo-400 flex-shrink-0" />
-                                                    <span>{feat}</span>
+                                                    <span>{FEATURE_LABELS[feat] || feat}</span>
                                                 </div>
                                             ))}
                                         </div>
                                     </div>
 
                                     <div className="pt-6 mt-4 border-t border-slate-700/60">
-                                        {isCurrent ? (
+                                        {isCurrent && !usage.is_expired ? (
                                             <button
                                                 disabled
                                                 className="w-full py-2.5 bg-slate-700/60 text-slate-400 rounded-xl text-xs font-semibold cursor-default"
                                             >
                                                 Sedang Aktif
+                                            </button>
+                                        ) : !canUpgradePlan ? (
+                                            <button
+                                                disabled
+                                                title="Hanya Pemilik Usaha (Owner) yang dapat mengubah paket langganan"
+                                                className="w-full py-2.5 bg-slate-700/50 text-slate-400 rounded-xl text-xs font-semibold cursor-not-allowed"
+                                            >
+                                                Khusus Pemilik (Owner)
                                             </button>
                                         ) : (
                                             <button
@@ -364,7 +393,7 @@ export default function SubscriptionIndex({ usage, plans, current_plan_id }: Pro
                                                 onClick={() => handleUpgradeSubmit(plan)}
                                                 className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-600/20 flex items-center justify-center gap-1.5"
                                             >
-                                                <span>Beralih ke Paket {plan.name}</span>
+                                                <span>{isCurrent && usage.is_expired ? `Perpanjang Paket ${plan.name}` : `Beralih ke Paket ${plan.name}`}</span>
                                                 <ArrowRight className="w-3.5 h-3.5" />
                                             </button>
                                         )}
