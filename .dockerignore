@@ -6,6 +6,7 @@ storage/framework/cache/data/*
 storage/framework/sessions/*
 storage/framework/views/*
 storage/logs/*
+public/storage
 .env
 .phpunit.result.cache
 composer.phar

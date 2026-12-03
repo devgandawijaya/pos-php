@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+# Prevent Git Bash / MSYS2 from mangling Linux container paths (e.g. /var/www/html)
+if [[ "${OSTYPE:-}" == msys* || "${OSTYPE:-}" == cygwin* ]]; then
+    export MSYS_NO_PATHCONV=1
+fi
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
@@ -144,6 +149,11 @@ else
 fi
 
 # 3. Build & jalankan container Docker
+# Hapus symlink public/storage lama sebelum build agar Docker Desktop BuildKit tidak error
+if [[ -L "$ROOT_DIR/public/storage" ]]; then
+    rm -f "$ROOT_DIR/public/storage" || true
+fi
+
 log "[3/6] Build image Docker & menjalankan container..."
 compose up -d --build 2>&1 | tee -a "$RUN_LOG"
 
@@ -173,7 +183,7 @@ if [[ -z "$APP_KEY_VAL" ]]; then
     compose exec -T app php artisan key:generate --force 2>&1 | tee -a "$RUN_LOG"
 fi
 
-compose exec -T app php artisan storage:link >/dev/null 2>&1 || true
+compose exec -T app php artisan storage:link --relative >/dev/null 2>&1 || true
 compose exec -T app php artisan migrate --force 2>&1 | tee -a "$RUN_LOG"
 
 if [[ "$DO_SEED" -eq 1 ]]; then
