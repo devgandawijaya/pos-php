@@ -28,7 +28,7 @@ class QrisWebhookController extends Controller
             $payload = $request->all();
             QrisWebhookLog::create([
                 'provider' => (string) ($payload['provider'] ?? config('services.qris.driver', 'mock')),
-                'event_id' => 'REJECTED-'.($payload['event_id'] ?? Str::uuid()),
+                'event_id' => 'REJECTED-'.($payload['event_id'] ?? 'NONE').'-'.Str::uuid(),
                 'reference_id' => $payload['reference_id'] ?? null,
                 'event_type' => $payload['event_type'] ?? 'qris.payment',
                 'signature' => $signature ?: null,

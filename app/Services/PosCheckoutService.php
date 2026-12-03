@@ -274,7 +274,7 @@ class PosCheckoutService
             foreach ($order->items as $item) {
                 $product = $item->product;
                 if ($product && $product->track_inventory) {
-                    $this->inventoryService->recordMovement(
+                    $movement = $this->inventoryService->recordMovement(
                         warehouseId: $warehouse->id,
                         productId: $product->id,
                         movementType: 'SALE',
@@ -283,8 +283,17 @@ class PosCheckoutService
                         referenceType: Order::class,
                         referenceId: $order->id,
                         notes: "Penjualan QRIS POS Faktur #{$order->order_number}",
-                        userId: $order->user_id
+                        userId: $order->user_id,
+                        allowNegative: true
                     );
+
+                    if ((float) $movement->balance_after < 0) {
+                        \Illuminate\Support\Facades\Log::warning('QRIS Webhook settlement caused negative stock discrepancy.', [
+                            'order_id' => $order->id,
+                            'product_id' => $product->id,
+                            'balance_after' => $movement->balance_after,
+                        ]);
+                    }
                 }
             }
         }
@@ -305,6 +314,22 @@ class PosCheckoutService
         );
 
         return $order->fresh(['items.product', 'payments', 'customer', 'store', 'cashier', 'promotion', 'qrisTransaction']);
+    }
+
+    /**
+     * Cancel an unpaid pending QRIS POS Order cleanly (without touching stock).
+     */
+    public function cancelPendingQrisOrder(Order $order): void
+    {
+        if ($order->status !== 'pending_payment') {
+            return;
+        }
+
+        OrderPayment::where('order_id', $order->id)
+            ->where('status', 'pending')
+            ->update(['status' => 'failed']);
+
+        $order->update(['status' => 'cancelled']);
     }
 
     private function prepareOrderCalculation(Store $store, string $tenantId, array $data, bool $lockStock): array

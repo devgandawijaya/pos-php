@@ -15,6 +15,7 @@ use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -68,7 +69,7 @@ class QrisManagementController extends Controller
 
         $trend7Days = [];
         $issuerBreakdown = [];
-        $transactions = collect();
+        $transactions = new LengthAwarePaginator([], 0, 15);
         $settlements = collect();
 
         if ($selectedStore && $merchant) {
@@ -167,7 +168,7 @@ class QrisManagementController extends Controller
                 });
             }
 
-            $transactions = $txQuery->orderByDesc('created_at')->limit(50)->get();
+            $transactions = $txQuery->orderByDesc('created_at')->paginate(15)->withQueryString();
 
             $settlements = StoreSettlement::where('tenant_id', $tenantId)
                 ->where('store_id', $selectedStore->id)
@@ -177,7 +178,7 @@ class QrisManagementController extends Controller
                 ->get();
         }
 
-        return Inertia::render('Qris/Index', [
+        $payload = [
             'stores' => $stores,
             'selectedStore' => $selectedStore,
             'merchant' => $merchant,
@@ -187,6 +188,7 @@ class QrisManagementController extends Controller
             'issuerBreakdown' => $issuerBreakdown,
             'transactions' => $transactions,
             'settlements' => $settlements,
+            'transferFee' => (float) config('services.qris.transfer_fee', 2500),
             'filters' => [
                 'store_id' => $selectedStore?->id,
                 'date_from' => $dateFrom,
@@ -196,13 +198,45 @@ class QrisManagementController extends Controller
                 'search' => $search ?: '',
             ],
             'isMockDriver' => config('services.qris.driver', 'mock') === 'mock',
+        ];
+
+        return Inertia::render('Qris/Index', $payload);
+    }
+
+    /**
+     * JSON summary endpoint for REST API clients.
+     */
+    public function apiSummary(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $tenantId = $user->tenant_id;
+        $storeId = $request->query('store_id') ?: $user->defaultStore()?->id;
+
+        $merchant = $storeId
+            ? StoreQrisMerchant::where('tenant_id', $tenantId)->where('store_id', $storeId)->first()
+            : StoreQrisMerchant::where('tenant_id', $tenantId)->first();
+
+        $transactions = $merchant
+            ? QrisTransaction::where('tenant_id', $tenantId)->where('store_qris_merchant_id', $merchant->id)->orderByDesc('created_at')->paginate(15)
+            : new LengthAwarePaginator([], 0, 15);
+
+        $settlements = $merchant
+            ? StoreSettlement::where('tenant_id', $tenantId)->where('store_qris_merchant_id', $merchant->id)->orderByDesc('created_at')->limit(25)->get()
+            : collect();
+
+        return response()->json([
+            'status' => 'success',
+            'merchant' => $merchant,
+            'transfer_fee' => (float) config('services.qris.transfer_fee', 2500),
+            'transactions' => $transactions,
+            'settlements' => $settlements,
         ]);
     }
 
     /**
      * Submit 1x QRIS Merchant onboarding application (locked read-only after creation).
      */
-    public function submitOnboarding(Request $request, QrisOnboardingService $onboardingService): RedirectResponse
+    public function submitOnboarding(Request $request, QrisOnboardingService $onboardingService): RedirectResponse|JsonResponse
     {
         $user = $request->user();
         $tenantId = $user->tenant_id;
@@ -236,8 +270,16 @@ class QrisManagementController extends Controller
                 ? 'aktif dan siap menerima pembayaran'
                 : 'terkirim dan menunggu verifikasi';
 
+            if ($request->wantsJson()) {
+                return response()->json(['status' => 'success', 'merchant' => $merchant]);
+            }
+
             return back()->with('success', "Pengajuan QRIS Merchant {$merchant->merchant_name} berhasil {$statusLabel}.");
         } catch (DomainException $e) {
+            if ($request->wantsJson()) {
+                return response()->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+            }
+
             return back()->withErrors(['error' => $e->getMessage()]);
         }
     }
@@ -285,7 +327,7 @@ class QrisManagementController extends Controller
     /**
      * Update destination bank account for store QRIS settlements.
      */
-    public function updateBank(Request $request, QrisOnboardingService $onboardingService): RedirectResponse
+    public function updateBank(Request $request, QrisOnboardingService $onboardingService): RedirectResponse|JsonResponse
     {
         $tenantId = $request->user()->tenant_id;
 
@@ -303,7 +345,11 @@ class QrisManagementController extends Controller
 
         $this->authorizeStoreMerchantAccess($request, $merchant);
 
-        $onboardingService->updateBankAccount($merchant, $validated);
+        $updated = $onboardingService->updateBankAccount($merchant, $validated);
+
+        if ($request->wantsJson()) {
+            return response()->json(['status' => 'success', 'merchant' => $updated]);
+        }
 
         return back()->with('success', 'Rekening bank pencairan QRIS berhasil diperbarui.');
     }
@@ -311,7 +357,7 @@ class QrisManagementController extends Controller
     /**
      * Request fund settlement (withdrawal) to bank account.
      */
-    public function requestSettlement(Request $request, QrisSettlementService $settlementService): RedirectResponse
+    public function requestSettlement(Request $request, QrisSettlementService $settlementService): RedirectResponse|JsonResponse
     {
         $tenantId = $request->user()->tenant_id;
 
@@ -335,8 +381,16 @@ class QrisManagementController extends Controller
                 notes: $validated['notes'] ?? null
             );
 
+            if ($request->wantsJson()) {
+                return response()->json(['status' => 'success', 'settlement' => $settlement]);
+            }
+
             return back()->with('success', "Penarikan dana {$settlement->settlement_number} sebesar Rp ".number_format((float) $settlement->amount, 0, ',', '.').' berhasil diproses.');
         } catch (DomainException $e) {
+            if ($request->wantsJson()) {
+                return response()->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+            }
+
             return back()->withErrors(['error' => $e->getMessage()]);
         }
     }
@@ -347,6 +401,9 @@ class QrisManagementController extends Controller
     public function downloadPng(Request $request, QrisPaymentService $paymentService)
     {
         $merchant = $this->resolveStoreMerchant($request);
+        if ($merchant->status !== 'active') {
+            abort(403, 'QRIS Statis hanya dapat diunduh setelah merchant diverifikasi aktif.');
+        }
         if (! $merchant->static_qris_payload) {
             abort(404, 'Payload QRIS Statis tidak ditemukan.');
         }
@@ -366,6 +423,9 @@ class QrisManagementController extends Controller
     public function downloadPosterPdf(Request $request, QrisPaymentService $paymentService)
     {
         $merchant = $this->resolveStoreMerchant($request);
+        if ($merchant->status !== 'active') {
+            abort(403, 'Poster QRIS A5 hanya dapat dicetak setelah merchant diverifikasi aktif.');
+        }
         $pdf = $paymentService->generateStaticPosterPdf($merchant);
         $filename = 'QRIS-Poster-A5-'.Str::slug($merchant->merchant_name).'.pdf';
 

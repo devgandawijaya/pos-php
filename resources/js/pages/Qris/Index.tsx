@@ -130,8 +130,15 @@ interface Props {
         count: number;
         percentage: number;
     }>;
-    transactions: QrisTransactionItem[];
+    transactions: {
+        data: QrisTransactionItem[];
+        links: Array<{ url: string | null; label: string; active: boolean }>;
+        current_page: number;
+        last_page: number;
+        total: number;
+    };
     settlements: SettlementItem[];
+    transferFee?: number;
     filters: {
         store_id: string | null;
         date_from: string | null;
@@ -178,6 +185,7 @@ export default function QrisIndex({
     issuerBreakdown,
     transactions,
     settlements,
+    transferFee = 2500,
     filters,
     isMockDriver,
 }: Props) {
@@ -192,21 +200,21 @@ export default function QrisIndex({
     const [statusFilter, setStatusFilter] = useState(filters.status || 'all');
     const [typeFilter, setTypeFilter] = useState(filters.qris_type || 'all');
 
-    // Onboarding 1x form
+    // Onboarding 1x form (pre-fills if rejected for resubmission)
     const onboardingForm = useForm({
         store_id: selectedStore?.id || '',
-        merchant_name: (selectedStore?.name || '').toUpperCase().slice(0, 25),
-        merchant_city: 'JAKARTA',
-        postal_code: '10110',
-        owner_name: '',
-        owner_nik: '',
-        business_type: 'usaha_kecil',
+        merchant_name: merchant?.merchant_name || (selectedStore?.name || '').toUpperCase().slice(0, 25),
+        merchant_city: merchant?.merchant_city || 'JAKARTA',
+        postal_code: merchant?.postal_code || '10110',
+        owner_name: merchant?.owner_name || '',
+        owner_nik: merchant?.owner_nik || '',
+        business_type: merchant?.business_type || 'usaha_kecil',
         ktp_image: null as File | null,
         store_photo: null as File | null,
-        bank_code: 'BCA',
-        bank_name: 'Bank Central Asia (BCA)',
-        bank_account_number: '',
-        bank_account_holder: '',
+        bank_code: merchant?.bank_code || 'BCA',
+        bank_name: merchant?.bank_name || 'Bank Central Asia (BCA)',
+        bank_account_number: merchant?.bank_account_number || '',
+        bank_account_holder: merchant?.bank_account_holder || '',
     });
 
     // Bank update form
@@ -602,8 +610,16 @@ export default function QrisIndex({
                 {activeTab === 'profile' && (
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                         <div className="lg:col-span-7 bg-slate-800 border border-slate-700/70 rounded-2xl p-6">
-                            {!merchant ? (
+                            {(!merchant || merchant.status === 'rejected') ? (
                                 <form onSubmit={handleSubmitOnboarding} className="space-y-4">
+                                    {merchant?.status === 'rejected' && (
+                                        <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/40 text-xs text-rose-200 space-y-1">
+                                            <div className="font-bold text-rose-300">Pengajuan QRIS Ditolak &mdash; Silakan Perbaiki &amp; Ajukan Ulang</div>
+                                            {merchant.rejection_reason && (
+                                                <div>Alasan: {merchant.rejection_reason}</div>
+                                            )}
+                                        </div>
+                                    )}
                                     <div className="flex items-start justify-between border-b border-slate-700 pb-4">
                                         <div>
                                             <h2 className="text-base font-bold text-white">
@@ -833,6 +849,31 @@ export default function QrisIndex({
                                             <span className="text-[11px] text-slate-400 uppercase block">Gateway Provider</span>
                                             <span className="font-mono text-slate-200 uppercase">{merchant.gateway_provider}</span>
                                         </div>
+                                        {(merchant.ktp_image_path || merchant.store_photo_path) && (
+                                            <div className="sm:col-span-2 p-3 bg-slate-900/70 border border-slate-700/70 rounded-xl flex flex-wrap items-center gap-4">
+                                                <span className="text-[11px] text-slate-400 uppercase">Dokumen KYC Terlampir:</span>
+                                                {merchant.ktp_image_path && (
+                                                    <a
+                                                        href={`/storage/${merchant.ktp_image_path}`}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="text-xs text-blue-400 hover:text-blue-300 underline font-semibold"
+                                                    >
+                                                        Lihat Foto KTP
+                                                    </a>
+                                                )}
+                                                {merchant.store_photo_path && (
+                                                    <a
+                                                        href={`/storage/${merchant.store_photo_path}`}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="text-xs text-emerald-400 hover:text-emerald-300 underline font-semibold"
+                                                    >
+                                                        Lihat Foto Toko
+                                                    </a>
+                                                )}
+                                            </div>
+                                        )}
                                     </div>
 
                                     {isMockDriver && merchant.status === 'active' && (
@@ -928,30 +969,36 @@ export default function QrisIndex({
                                             </div>
                                         </div>
 
-                                        <div className="grid grid-cols-3 gap-2 mt-5">
-                                            <a
-                                                href={`/qris/download/png?store_id=${selectedStore?.id}`}
-                                                className="py-2.5 px-3 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
-                                            >
-                                                <Download className="w-3.5 h-3.5 text-blue-400" />
-                                                <span>Download PNG</span>
-                                            </a>
-                                            <a
-                                                href={`/qris/download/pdf?store_id=${selectedStore?.id}`}
-                                                className="py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
-                                            >
-                                                <FileText className="w-3.5 h-3.5" />
-                                                <span>PDF (A5)</span>
-                                            </a>
-                                            <button
-                                                type="button"
-                                                onClick={handleThermalPrint}
-                                                className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
-                                            >
-                                                <Printer className="w-3.5 h-3.5" />
-                                                <span>Print Thermal</span>
-                                            </button>
-                                        </div>
+                                        {merchant.status === 'active' ? (
+                                            <div className="grid grid-cols-3 gap-2 mt-5">
+                                                <a
+                                                    href={`/qris/download/png?store_id=${selectedStore?.id}`}
+                                                    className="py-2.5 px-3 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                                                >
+                                                    <Download className="w-3.5 h-3.5 text-blue-400" />
+                                                    <span>Download PNG</span>
+                                                </a>
+                                                <a
+                                                    href={`/qris/download/pdf?store_id=${selectedStore?.id}`}
+                                                    className="py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                                                >
+                                                    <FileText className="w-3.5 h-3.5" />
+                                                    <span>PDF (A5)</span>
+                                                </a>
+                                                <button
+                                                    type="button"
+                                                    onClick={handleThermalPrint}
+                                                    className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                                                >
+                                                    <Printer className="w-3.5 h-3.5" />
+                                                    <span>Print Thermal</span>
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <div className="mt-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 text-center">
+                                                Unduh PNG, Poster PDF A5, dan Print Thermal aktif setelah pengajuan QRIS diverifikasi (status Aktif).
+                                            </div>
+                                        )}
                                     </>
                                 ) : (
                                     <div className="py-16 text-center text-xs text-slate-500 border border-dashed border-slate-700 rounded-xl">
@@ -1033,14 +1080,14 @@ export default function QrisIndex({
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-700/60">
-                                    {transactions.length === 0 ? (
+                                    {transactions.data.length === 0 ? (
                                         <tr>
                                             <td colSpan={9} className="py-10 text-center text-slate-500">
                                                 Belum ada riwayat transaksi QRIS untuk filter ini.
                                             </td>
                                         </tr>
                                     ) : (
-                                        transactions.map((tx) => {
+                                        transactions.data.map((tx) => {
                                             const badge = STATUS_BADGE[tx.status] || STATUS_BADGE.pending;
                                             return (
                                                 <tr key={tx.id} className="hover:bg-slate-700/30">
@@ -1093,6 +1140,28 @@ export default function QrisIndex({
                                 </tbody>
                             </table>
                         </div>
+
+                        {transactions.total > transactions.data.length && (
+                            <div className="pt-4 border-t border-slate-700 flex items-center justify-between text-xs text-slate-400">
+                                <span>Menampilkan {transactions.data.length} dari {transactions.total} transaksi</span>
+                                <div className="flex gap-1">
+                                    {transactions.links.map((link, idx) => (
+                                        <button
+                                            key={idx}
+                                            type="button"
+                                            disabled={!link.url}
+                                            onClick={() => link.url && router.get(link.url, {}, { preserveState: true })}
+                                            dangerouslySetInnerHTML={{ __html: link.label }}
+                                            className={`px-3 py-1 rounded-md ${
+                                                link.active
+                                                    ? 'bg-blue-600 text-white font-bold'
+                                                    : 'bg-slate-900 text-slate-300 hover:bg-slate-700'
+                                            } ${!link.url ? 'opacity-40 cursor-not-allowed' : ''}`}
+                                        />
+                                    ))}
+                                </div>
+                            </div>
+                        )}
                     </div>
                 )}
 
@@ -1216,7 +1285,7 @@ export default function QrisIndex({
                                             </div>
                                             <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-700 text-xs text-slate-400 flex items-center justify-between">
                                                 <span>Biaya Transfer Kliring / BI-FAST</span>
-                                                <span className="font-mono text-slate-200">Rp 2.500</span>
+                                                <span className="font-mono text-slate-200">{formatRp(transferFee)}</span>
                                             </div>
                                         </div>
 

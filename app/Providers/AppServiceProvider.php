@@ -60,5 +60,10 @@ class AppServiceProvider extends ServiceProvider
                 ], 429);
             });
         });
+
+        // 4. External Payment/QRIS Webhook Rate Limiter (Generous burst limit per gateway IP)
+        RateLimiter::for('webhooks', function (Request $request) {
+            return Limit::perMinute(300)->by($request->ip());
+        });
     }
 }

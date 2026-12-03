@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Order;
 use App\Models\Product;
 use App\Models\QrisTransaction;
 use App\Models\QrisWebhookLog;
@@ -185,6 +186,12 @@ class QrisManagementTest extends TestCase
             ->assertSessionHasErrors('error');
         $this->assertDatabaseCount('store_qris_merchants', 1);
 
+        // Static QR download blocked while pending_verification
+        $this->actingAs($this->owner)
+            ->withSession(['active_store_id' => $this->store->id])
+            ->get('/qris/download/png')
+            ->assertStatus(403);
+
         // Super Admin verifies & activates the merchant
         $this->actingAs($this->superAdmin)
             ->post("/admin/qris-merchants/{$merchant->id}/verify", ['status' => 'active'])
@@ -366,6 +373,158 @@ class QrisManagementTest extends TestCase
             'amount' => 50000.00,
             'status' => 'completed',
         ]);
+    }
+
+    public function test_qris_edge_cases_rejected_resubmit_invalid_sig_retry_cancel_expire_and_refund_sync(): void
+    {
+        // 1. Rejected merchant can resubmit KYC once without violating 1 Toko = 1 QRIS
+        $this->actingAs($this->owner)
+            ->withSession(['active_store_id' => $this->store->id])
+            ->post('/qris/onboarding', [
+                'store_id' => $this->store->id,
+                'merchant_name' => 'Warung Awal',
+                'merchant_city' => 'Jakarta',
+                'owner_name' => 'Budi Santoso',
+                'owner_nik' => '3174012345678901',
+                'business_type' => 'usaha_kecil',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $merchant = StoreQrisMerchant::where('store_id', $this->store->id)->firstOrFail();
+
+        $this->actingAs($this->superAdmin)
+            ->post("/admin/qris-merchants/{$merchant->id}/verify", [
+                'status' => 'rejected',
+                'rejection_reason' => 'Foto KTP buram',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $this->assertEquals('rejected', $merchant->fresh()->status);
+
+        $this->actingAs($this->owner)
+            ->withSession(['active_store_id' => $this->store->id])
+            ->post('/qris/onboarding', [
+                'store_id' => $this->store->id,
+                'merchant_name' => 'Warung Maju Revisi',
+                'merchant_city' => 'Bandung',
+                'owner_name' => 'Budi Santoso',
+                'owner_nik' => '3174012345678901',
+                'business_type' => 'usaha_kecil',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $merchant->refresh();
+        $this->assertEquals('pending_verification', $merchant->status);
+        $this->assertEquals('WARUNG MAJU REVISI', $merchant->merchant_name);
+        $this->assertNull($merchant->rejection_reason);
+        $this->assertDatabaseCount('store_qris_merchants', 1);
+
+        // Activate merchant
+        $this->actingAs($this->superAdmin)
+            ->post("/admin/qris-merchants/{$merchant->id}/verify", ['status' => 'active'])
+            ->assertSessionHasNoErrors();
+
+        // 2. Repeated invalid webhook signature with identical event_id always returns 401 (not 500)
+        $badPayload = ['event_id' => 'BAD-EVT-REPEAT', 'reference_id' => 'NON-EXISTENT', 'status' => 'paid'];
+        $this->postJson('/api/v1/qris/webhook', $badPayload, ['X-Signature' => 'wrong-1'])->assertStatus(401);
+        $this->postJson('/api/v1/qris/webhook', $badPayload, ['X-Signature' => 'wrong-2'])->assertStatus(401);
+
+        // 3. Cancel pending Dynamic QRIS cleanly cancels linked Order & Payment
+        $charge1 = $this->actingAs($this->cashier)
+            ->withSession(['active_store_id' => $this->store->id])
+            ->postJson('/pos/qris/charge', [
+                'store_id' => $this->store->id,
+                'register_id' => $this->register->id,
+                'payment_method' => 'qris',
+                'items' => [['product_id' => $this->product->id, 'quantity' => 1]],
+            ])->assertOk();
+
+        $refCancel = $charge1->json('qris_transaction.reference_id');
+        $orderCancelId = $charge1->json('order.id');
+
+        $this->actingAs($this->cashier)
+            ->withSession(['active_store_id' => $this->store->id])
+            ->postJson("/pos/qris/cancel/{$refCancel}")
+            ->assertOk()
+            ->assertJsonPath('qris_status', 'cancelled');
+
+        $this->assertDatabaseHas('orders', ['id' => $orderCancelId, 'status' => 'cancelled']);
+        $this->assertDatabaseHas('order_payments', ['order_id' => $orderCancelId, 'status' => 'failed']);
+
+        // 4. Batch expire overdue pending QRIS via Artisan command
+        $charge2 = $this->actingAs($this->cashier)
+            ->withSession(['active_store_id' => $this->store->id])
+            ->postJson('/pos/qris/charge', [
+                'store_id' => $this->store->id,
+                'register_id' => $this->register->id,
+                'payment_method' => 'qris',
+                'items' => [['product_id' => $this->product->id, 'quantity' => 1]],
+            ])->assertOk();
+
+        $refExpire = $charge2->json('qris_transaction.reference_id');
+        $orderExpireId = $charge2->json('order.id');
+        QrisTransaction::where('reference_id', $refExpire)->update(['expires_at' => now()->subMinute()]);
+
+        $this->artisan('qris:expire-pending')->assertSuccessful();
+        $this->assertDatabaseHas('qris_transactions', ['reference_id' => $refExpire, 'status' => 'expired']);
+        $this->assertDatabaseHas('orders', ['id' => $orderExpireId, 'status' => 'cancelled']);
+
+        // 5. Stock depleted after QR generated still allows paid webhook settlement (no money lost), and full refund syncs QRIS ledger
+        $charge3 = $this->actingAs($this->cashier)
+            ->withSession(['active_store_id' => $this->store->id])
+            ->postJson('/pos/qris/charge', [
+                'store_id' => $this->store->id,
+                'register_id' => $this->register->id,
+                'payment_method' => 'qris',
+                'items' => [['product_id' => $this->product->id, 'quantity' => 5]],
+            ])->assertOk();
+
+        $refPaid = $charge3->json('qris_transaction.reference_id');
+        $orderPaidId = $charge3->json('order.id');
+
+        // Simulate another cashier depleting stock to 2 before webhook arrives
+        StockBalance::where('product_id', $this->product->id)->update(['quantity' => 2]);
+
+        $paidPayload = [
+            'event_id' => 'EVT-RACE-PAID-1',
+            'provider' => 'mock',
+            'reference_id' => $refPaid,
+            'amount' => 100000,
+            'status' => 'paid',
+            'issuer_name' => 'OVO',
+        ];
+        $secret = config('services.qris.webhook_secret', 'pos_default_secret_token_123');
+        $sig = hash_hmac('sha256', json_encode($paidPayload), $secret);
+
+        $this->postJson('/api/v1/qris/webhook', $paidPayload, ['X-Signature' => $sig])
+            ->assertOk()
+            ->assertJsonPath('result.qris_status', 'paid');
+
+        $this->assertDatabaseHas('orders', ['id' => $orderPaidId, 'status' => 'paid']);
+        $this->assertEquals(99300.00, (float) $merchant->fresh()->available_balance);
+
+        // Full refund marks QrisTransaction as refunded and reverses available_balance
+        $orderPaid = Order::with('items')->findOrFail($orderPaidId);
+        $this->actingAs($this->owner)
+            ->withSession(['active_store_id' => $this->store->id])
+            ->post('/refunds', [
+                'order_id' => $orderPaid->id,
+                'type' => 'full_refund',
+                'refund_method' => 'original_method',
+                'reason' => 'customer_request',
+                'items' => [
+                    [
+                        'order_item_id' => $orderPaid->items->first()->id,
+                        'quantity' => 5,
+                        'restock' => true,
+                        'condition' => 'good',
+                    ],
+                ],
+            ])
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('qris_transactions', ['reference_id' => $refPaid, 'status' => 'refunded']);
+        $this->assertEquals(0.00, (float) $merchant->fresh()->available_balance);
     }
 
     private function createActiveMerchant(): StoreQrisMerchant

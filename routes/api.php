@@ -150,9 +150,16 @@ Route::prefix('v1')->middleware('throttle:api')->group(function () {
         Route::post('/pos/checkout', [PosController::class, 'checkout'])->middleware('throttle:pos-checkout');
         Route::post('/pos/qris/charge', [PosController::class, 'createQrisCharge'])->middleware('throttle:pos-checkout');
         Route::get('/pos/qris/status/{referenceId}', [PosController::class, 'qrisStatus']);
+        Route::post('/pos/qris/cancel/{referenceId}', [PosController::class, 'cancelQrisCharge']);
         Route::get('/orders/{order}', [PosController::class, 'receipt']);
-        Route::get('/qris/transactions/{transaction}/inquire', [QrisManagementController::class, 'inquire'])
-            ->middleware('role:owner,company-admin,store-manager');
+
+        Route::middleware('role:owner,company-admin,store-manager')->prefix('qris')->group(function () {
+            Route::get('/summary', [QrisManagementController::class, 'apiSummary']);
+            Route::post('/onboarding', [QrisManagementController::class, 'submitOnboarding']);
+            Route::put('/bank-account', [QrisManagementController::class, 'updateBank']);
+            Route::post('/settlements', [QrisManagementController::class, 'requestSettlement']);
+            Route::get('/transactions/{transaction}/inquire', [QrisManagementController::class, 'inquire']);
+        });
 
         // Phase 5: Payment & Shift APIs
         Route::get('/shifts', [ShiftController::class, 'index']);
@@ -194,8 +201,10 @@ Route::prefix('v1')->middleware('throttle:api')->group(function () {
         Route::post('/subscription/upgrade', [SubscriptionApiController::class, 'upgrade'])
             ->middleware('role:owner');
     });
+});
 
-    // Payment Gateway Webhooks (External Callback)
+// External Payment & QRIS Webhooks (Dedicated Webhook Rate Limiter)
+Route::prefix('v1')->middleware('throttle:webhooks')->group(function () {
     Route::post('/payments/webhook', [PaymentWebhookController::class, 'handle']);
     Route::post('/qris/webhook', [QrisWebhookController::class, 'handle']);
 });

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\SuperAdmin;
 
 use App\Http\Controllers\Controller;
+use App\Models\StoreQrisMerchant;
 use App\Models\SubscriptionPlan;
 use App\Models\Tenant;
 use App\Services\SubscriptionService;
@@ -68,9 +69,19 @@ class TenantManagementController extends Controller
 
         $plans = SubscriptionPlan::where('is_active', true)->orderBy('price_monthly')->get();
 
+        $qrisMerchants = StoreQrisMerchant::with([
+            'store:id,name,code',
+            'tenant:id,name',
+        ])
+            ->orderByRaw("CASE WHEN status = 'pending_verification' THEN 0 ELSE 1 END")
+            ->orderByDesc('submitted_at')
+            ->limit(50)
+            ->get();
+
         return Inertia::render('Admin/Tenants/Index', [
             'tenants' => $tenants,
             'plans' => $plans,
+            'qrisMerchants' => $qrisMerchants,
             'filters' => [
                 'search' => $request->query('search', ''),
                 'status' => $request->query('status', ''),

@@ -202,6 +202,30 @@ class RefundService
             // Commission Reversal
             $this->commissionService->reverseCommissionOnRefund($refund);
 
+            // Sync QRIS ledger if order was paid via Dynamic QRIS
+            $qrisTx = $order->qrisTransaction()->lockForUpdate()->first();
+            if ($qrisTx && $qrisTx->status === 'paid') {
+                $merchant = \App\Models\StoreQrisMerchant::where('id', $qrisTx->store_qris_merchant_id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($merchant && (float) $merchant->available_balance > 0) {
+                    $netRefundRatio = (float) $qrisTx->gross_amount > 0
+                        ? min(1, $totalRefundAmount / (float) $qrisTx->gross_amount)
+                        : 0;
+                    $netToDeduct = round((float) $qrisTx->net_amount * $netRefundRatio, 2);
+                    $deduction = min((float) $merchant->available_balance, $netToDeduct);
+                    if ($deduction > 0) {
+                        $merchant->available_balance = round((float) $merchant->available_balance - $deduction, 2);
+                        $merchant->save();
+                    }
+                }
+
+                if ($totalRefundedQty >= $totalOrderQty) {
+                    $qrisTx->update(['status' => 'refunded']);
+                }
+            }
+
             return $refund->load(['items.product', 'order.items', 'cashier', 'store']);
         });
     }

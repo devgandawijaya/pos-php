@@ -521,6 +521,21 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
         }
     };
 
+    const handleCancelQrisSession = async () => {
+        if (qrisSession && qrisSession.status === 'pending') {
+            try {
+                await fetch(`/pos/qris/cancel/${qrisSession.reference_id}`, {
+                    method: 'POST',
+                    headers: jsonHeaders(),
+                });
+            } catch {
+                // Ignore transient abort errors
+            }
+        }
+        setPaymentModalOpen(false);
+        setQrisSession(null);
+    };
+
     const handleQuickCash = (amount: number) => {
         setPaidAmount(amount);
     };
@@ -1780,10 +1795,10 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
                             <div className="pt-2 flex items-center justify-end gap-3">
                                 <button
                                     type="button"
-                                    onClick={() => { setPaymentModalOpen(false); setQrisSession(null); }}
+                                    onClick={handleCancelQrisSession}
                                     className="px-4 py-2.5 bg-slate-700 hover:bg-slate-600 text-slate-200 text-sm font-semibold rounded-xl transition-colors"
                                 >
-                                    {qrisSession ? 'Tutup QR' : 'Batal'}
+                                    {qrisSession ? 'Batalkan & Tutup QR' : 'Batal'}
                                 </button>
                                 {!qrisSession && (
                                     <button
@@ -1902,6 +1917,26 @@ export default function PosTerminal({ store, register, warehouse, activeShift: i
                                     <span>Metode:</span>
                                     <span className="uppercase">{completedOrder.payment_method}</span>
                                 </div>
+                                <div className="flex justify-between text-[11px]">
+                                    <span>Status:</span>
+                                    <span className="font-bold uppercase">
+                                        {completedOrder.status === 'paid' || completedOrder.status === 'completed' ? 'PAID / LUNAS' : completedOrder.status}
+                                    </span>
+                                </div>
+                                {completedOrder.qris_transaction && (
+                                    <>
+                                        <div className="flex justify-between text-[11px]">
+                                            <span>QRIS Issuer:</span>
+                                            <span>{completedOrder.qris_transaction.issuer_name || 'QRIS'}</span>
+                                        </div>
+                                        {completedOrder.qris_transaction.rrn && (
+                                            <div className="flex justify-between text-[11px]">
+                                                <span>RRN:</span>
+                                                <span className="font-mono">{completedOrder.qris_transaction.rrn}</span>
+                                            </div>
+                                        )}
+                                    </>
+                                )}
                                 <div className="flex justify-between text-[11px]">
                                     <span>Dibayar:</span>
                                     <span>{formatCurrency(completedOrder.paid_amount)}</span>

@@ -24,18 +24,19 @@ class QrisOnboardingService
             // Lock Store row to eliminate concurrent duplicate registration race conditions
             $lockedStore = Store::where('id', $store->id)->lockForUpdate()->firstOrFail();
 
-            if (StoreQrisMerchant::where('store_id', $lockedStore->id)->exists()) {
+            $existing = StoreQrisMerchant::where('store_id', $lockedStore->id)->lockForUpdate()->first();
+            if ($existing && $existing->status !== 'rejected') {
                 throw new DomainException('Toko ini sudah terdaftar atau pernah mengajukan QRIS Merchant (maksimal 1 QRIS per toko).');
             }
 
-            $ktpPath = null;
+            $ktpPath = $existing?->ktp_image_path;
             if (! empty($data['ktp_image']) && $data['ktp_image'] instanceof UploadedFile) {
                 $ktpPath = $data['ktp_image']->store("qris-kyc/{$lockedStore->tenant_id}/{$lockedStore->id}", 'public');
             } elseif (! empty($data['ktp_image_path'])) {
                 $ktpPath = $data['ktp_image_path'];
             }
 
-            $storePhotoPath = null;
+            $storePhotoPath = $existing?->store_photo_path;
             if (! empty($data['store_photo']) && $data['store_photo'] instanceof UploadedFile) {
                 $storePhotoPath = $data['store_photo']->store("qris-kyc/{$lockedStore->tenant_id}/{$lockedStore->id}", 'public');
             } elseif (! empty($data['store_photo_path'])) {
@@ -45,9 +46,15 @@ class QrisOnboardingService
             $merchantName = strtoupper(substr(trim($data['merchant_name'] ?? $lockedStore->name), 0, 25));
             $merchantCity = strtoupper(substr(trim($data['merchant_city'] ?? 'JAKARTA'), 0, 15));
 
-            $merchant = new StoreQrisMerchant([
+            $merchant = $existing ?: new StoreQrisMerchant([
                 'tenant_id' => $lockedStore->tenant_id,
                 'store_id' => $lockedStore->id,
+                'available_balance' => 0,
+                'pending_balance' => 0,
+                'total_settled' => 0,
+            ]);
+
+            $merchant->fill([
                 'merchant_name' => $merchantName,
                 'merchant_city' => $merchantCity,
                 'postal_code' => $data['postal_code'] ?? '10110',
@@ -58,14 +65,12 @@ class QrisOnboardingService
                 'business_type' => $data['business_type'] ?? 'usaha_kecil',
                 'ktp_image_path' => $ktpPath,
                 'store_photo_path' => $storePhotoPath,
-                'bank_code' => ! empty($data['bank_code']) ? strtoupper(trim($data['bank_code'])) : null,
-                'bank_name' => $data['bank_name'] ?? null,
-                'bank_account_number' => $data['bank_account_number'] ?? null,
-                'bank_account_holder' => $data['bank_account_holder'] ?? null,
-                'available_balance' => 0,
-                'pending_balance' => 0,
-                'total_settled' => 0,
+                'bank_code' => ! empty($data['bank_code']) ? strtoupper(trim($data['bank_code'])) : $merchant->bank_code,
+                'bank_name' => $data['bank_name'] ?? $merchant->bank_name,
+                'bank_account_number' => $data['bank_account_number'] ?? $merchant->bank_account_number,
+                'bank_account_holder' => $data['bank_account_holder'] ?? $merchant->bank_account_holder,
                 'status' => 'pending_verification',
+                'rejection_reason' => null,
                 'submitted_by' => $submittedBy?->id ?? auth()->id(),
                 'submitted_at' => now(),
             ]);

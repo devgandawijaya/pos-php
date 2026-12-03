@@ -84,6 +84,7 @@ Route::middleware(['auth'])->group(function () {
     Route::post('/pos/checkout', [PosController::class, 'checkout'])->middleware('throttle:pos-checkout')->name('pos.checkout');
     Route::post('/pos/qris/charge', [PosController::class, 'createQrisCharge'])->middleware('throttle:pos-checkout')->name('pos.qris.charge');
     Route::get('/pos/qris/status/{referenceId}', [PosController::class, 'qrisStatus'])->name('pos.qris.status');
+    Route::post('/pos/qris/cancel/{referenceId}', [PosController::class, 'cancelQrisCharge'])->name('pos.qris.cancel');
     Route::post('/pos/qris/simulate-pay/{referenceId}', [PosController::class, 'simulateDynamicQrisPay'])->name('pos.qris.simulate');
     Route::post('/pos/hold', [PosController::class, 'hold'])->name('pos.hold');
     Route::post('/pos/resume/{id}', [PosController::class, 'resume'])->name('pos.resume');

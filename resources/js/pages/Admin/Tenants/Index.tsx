@@ -17,7 +17,9 @@ import {
     X,
     Settings,
     Layers,
-    ArrowUpRight
+    ArrowUpRight,
+    QrCode,
+    ExternalLink,
 } from 'lucide-react';
 
 interface TenantItem {
@@ -60,6 +62,24 @@ interface PlanOption {
     max_users: number;
 }
 
+interface QrisMerchantAdminItem {
+    id: string;
+    merchant_name: string;
+    merchant_city: string;
+    nmid: string;
+    sub_merchant_id: string;
+    owner_name: string;
+    owner_nik: string;
+    business_type: string;
+    ktp_image_path: string | null;
+    store_photo_path: string | null;
+    status: 'pending_verification' | 'active' | 'rejected' | 'suspended';
+    rejection_reason: string | null;
+    submitted_at: string | null;
+    store?: { id: string; name: string; code: string } | null;
+    tenant?: { id: string; name: string } | null;
+}
+
 interface Props {
     tenants: {
         data: TenantItem[];
@@ -69,6 +89,7 @@ interface Props {
         total: number;
     };
     plans: PlanOption[];
+    qrisMerchants?: QrisMerchantAdminItem[];
     filters: {
         search: string;
         status: string;
@@ -81,7 +102,7 @@ interface Props {
     };
 }
 
-export default function SuperAdminTenantsIndex({ tenants, plans, filters, kpis }: Props) {
+export default function SuperAdminTenantsIndex({ tenants, plans, qrisMerchants = [], filters, kpis }: Props) {
     const [searchTerm, setSearchTerm] = useState(filters.search || '');
     const [selectedStatus, setSelectedStatus] = useState(filters.status || '');
 
@@ -94,6 +115,22 @@ export default function SuperAdminTenantsIndex({ tenants, plans, filters, kpis }
     const [targetStatus, setTargetStatus] = useState<'active' | 'suspended' | 'cancelled'>('active');
 
     const [isSubmitting, setIsSubmitting] = useState(false);
+
+    const handleVerifyQrisMerchant = (merchantId: string, decision: 'active' | 'rejected' | 'suspended') => {
+        let reason: string | undefined;
+        if (decision === 'rejected') {
+            const input = prompt('Masukkan alasan penolakan KYC QRIS Merchant (wajib diisi):');
+            if (!input || !input.trim()) return;
+            reason = input.trim();
+        }
+
+        router.post(`/admin/qris-merchants/${merchantId}/verify`, {
+            status: decision,
+            rejection_reason: reason || null,
+        }, {
+            preserveScroll: true,
+        });
+    };
 
     const formatCurrency = (val: number) => {
         return new Intl.NumberFormat('id-ID', {
@@ -399,6 +436,138 @@ export default function SuperAdminTenantsIndex({ tenants, plans, filters, kpis }
                             </div>
                         </div>
                     )}
+                </div>
+
+                {/* VERIFIKASI MERCHANT QRIS (SUPER ADMIN) */}
+                <div className="bg-slate-800 border border-slate-700/70 rounded-2xl overflow-hidden shadow-lg">
+                    <div className="p-5 border-b border-slate-700/70 flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                            <div className="w-9 h-9 rounded-xl bg-rose-500/20 border border-rose-500/30 flex items-center justify-center">
+                                <QrCode className="w-5 h-5 text-rose-400" />
+                            </div>
+                            <div>
+                                <h2 className="text-base font-bold text-white">Verifikasi KYC Merchant QRIS Toko</h2>
+                                <p className="text-xs text-slate-400">
+                                    Tinjau pengajuan sub-merchant QRIS dari seluruh tenant, cek dokumen KYC, dan aktifkan NMID.
+                                </p>
+                            </div>
+                        </div>
+                        <span className="text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold">
+                            Pending: {qrisMerchants.filter((m) => m.status === 'pending_verification').length}
+                        </span>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                            <thead className="bg-slate-900/70 text-slate-400 uppercase border-b border-slate-700">
+                                <tr>
+                                    <th className="py-3 px-4">Tenant &amp; Cabang Toko</th>
+                                    <th className="py-3 px-4">Merchant QRIS / NMID</th>
+                                    <th className="py-3 px-4">Data KYC Pemilik</th>
+                                    <th className="py-3 px-4">Dokumen</th>
+                                    <th className="py-3 px-4">Status</th>
+                                    <th className="py-3 px-4 text-right">Aksi Verifikasi</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-700/60">
+                                {qrisMerchants.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={6} className="py-8 text-center text-slate-500">
+                                            Belum ada pengajuan QRIS Merchant dari tenant.
+                                        </td>
+                                    </tr>
+                                ) : (
+                                    qrisMerchants.map((qm) => (
+                                        <tr key={qm.id} className="hover:bg-slate-700/30">
+                                            <td className="py-3 px-4">
+                                                <div className="font-bold text-white">{qm.tenant?.name || '-'}</div>
+                                                <div className="text-slate-400">{qm.store?.name} ({qm.store?.code})</div>
+                                            </td>
+                                            <td className="py-3 px-4">
+                                                <div className="font-bold text-slate-100">{qm.merchant_name} ({qm.merchant_city})</div>
+                                                <div className="font-mono text-[11px] text-blue-300">{qm.nmid}</div>
+                                            </td>
+                                            <td className="py-3 px-4">
+                                                <div className="text-slate-200 font-semibold">{qm.owner_name}</div>
+                                                <div className="text-slate-400 font-mono">NIK: {qm.owner_nik}</div>
+                                            </td>
+                                            <td className="py-3 px-4 space-y-1">
+                                                {qm.ktp_image_path && (
+                                                    <a
+                                                        href={`/storage/${qm.ktp_image_path}`}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300 underline mr-3"
+                                                    >
+                                                        <span>Foto KTP</span>
+                                                        <ExternalLink className="w-3 h-3" />
+                                                    </a>
+                                                )}
+                                                {qm.store_photo_path && (
+                                                    <a
+                                                        href={`/storage/${qm.store_photo_path}`}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 underline"
+                                                    >
+                                                        <span>Foto Toko</span>
+                                                        <ExternalLink className="w-3 h-3" />
+                                                    </a>
+                                                )}
+                                                {!qm.ktp_image_path && !qm.store_photo_path && (
+                                                    <span className="text-slate-500">Tanpa lampiran</span>
+                                                )}
+                                            </td>
+                                            <td className="py-3 px-4">
+                                                <span
+                                                    className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
+                                                        qm.status === 'active'
+                                                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                                                            : qm.status === 'pending_verification'
+                                                                ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                                                                : 'bg-rose-500/20 text-rose-300 border-rose-500/30'
+                                                    }`}
+                                                >
+                                                    {qm.status}
+                                                </span>
+                                            </td>
+                                            <td className="py-3 px-4 text-right">
+                                                <div className="inline-flex gap-1.5">
+                                                    {qm.status !== 'active' && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleVerifyQrisMerchant(qm.id, 'active')}
+                                                            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
+                                                        >
+                                                            Aktifkan
+                                                        </button>
+                                                    )}
+                                                    {qm.status === 'pending_verification' && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleVerifyQrisMerchant(qm.id, 'rejected')}
+                                                            className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold"
+                                                        >
+                                                            Tolak
+                                                        </button>
+                                                    )}
+                                                    {qm.status === 'active' && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleVerifyQrisMerchant(qm.id, 'suspended')}
+                                                            className="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-amber-300 font-semibold"
+                                                        >
+                                                            Suspend
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    ))
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
 

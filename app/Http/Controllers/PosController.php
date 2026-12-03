@@ -254,13 +254,36 @@ class PosController extends Controller
         }
 
         $updated = $qrisService->inquireTransaction($tx);
-        $order = $updated->order?->load(['items.product', 'payments', 'customer', 'store', 'cashier']);
+        $order = $updated->order?->load(['items.product', 'payments', 'customer', 'store', 'cashier', 'qrisTransaction']);
 
         return response()->json([
             'status' => 'success',
             'qris_status' => $updated->status,
             'qris_transaction' => $updated,
             'order' => $order,
+        ]);
+    }
+
+    /**
+     * Cancel an unpaid pending Dynamic QRIS transaction from POS Terminal.
+     */
+    public function cancelQrisCharge(Request $request, string $referenceId, QrisPaymentService $qrisService): JsonResponse
+    {
+        $user = $request->user();
+        $tx = QrisTransaction::where('tenant_id', $user->tenant_id)
+            ->where('reference_id', $referenceId)
+            ->firstOrFail();
+
+        if (! $user->canAccessStore($tx->store_id)) {
+            abort(403, 'Anda tidak memiliki akses ke toko ini.');
+        }
+
+        $updated = $qrisService->cancelOrExpireTransaction($tx, 'cancelled');
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Transaksi QRIS dinamis dibatalkan.',
+            'qris_status' => $updated->status,
         ]);
     }
 
@@ -406,7 +429,7 @@ class PosController extends Controller
             abort(403);
         }
 
-        $order->load(['items.product', 'payments', 'customer', 'store', 'cashier']);
+        $order->load(['items.product', 'payments', 'customer', 'store', 'cashier', 'qrisTransaction']);
 
         $register = Register::where('store_id', $order->store_id)
             ->where('tenant_id', $tenantId)

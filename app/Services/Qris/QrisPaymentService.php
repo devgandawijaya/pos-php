@@ -6,6 +6,7 @@ use App\Models\Order;
 use App\Models\OrderPayment;
 use App\Models\QrisTransaction;
 use App\Models\StoreQrisMerchant;
+use App\Services\PosCheckoutService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use chillerlan\QRCode\Common\EccLevel;
 use chillerlan\QRCode\Output\QRGdImagePNG;
@@ -13,6 +14,7 @@ use chillerlan\QRCode\Output\QRMarkupSVG;
 use chillerlan\QRCode\QRCode;
 use chillerlan\QRCode\QROptions;
 use DomainException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class QrisPaymentService
@@ -97,9 +99,7 @@ class QrisPaymentService
         }
 
         if ($transaction->status === 'pending' && $transaction->expires_at && now()->greaterThan($transaction->expires_at)) {
-            $transaction->update(['status' => 'expired']);
-
-            return $transaction->fresh();
+            return $this->cancelOrExpireTransaction($transaction, 'expired');
         }
 
         $inquiry = $this->gateway->inquireStatus($transaction);
@@ -114,6 +114,55 @@ class QrisPaymentService
         }
 
         return $transaction->fresh(['order', 'merchant']);
+    }
+
+    /**
+     * Cancel or expire a pending QRIS transaction and cancel its unpaid POS order atomically.
+     */
+    public function cancelOrExpireTransaction(QrisTransaction $transaction, string $targetStatus = 'cancelled'): QrisTransaction
+    {
+        if (! in_array($targetStatus, ['cancelled', 'expired'], true)) {
+            throw new DomainException('Status pembatalan QRIS tidak valid.');
+        }
+
+        return DB::transaction(function () use ($transaction, $targetStatus) {
+            $lockedTx = QrisTransaction::where('id', $transaction->id)->lockForUpdate()->firstOrFail();
+            if ($lockedTx->status !== 'pending') {
+                return $lockedTx->fresh(['order', 'merchant']);
+            }
+
+            $lockedTx->update(['status' => $targetStatus]);
+
+            if ($lockedTx->order_id) {
+                $order = Order::where('id', $lockedTx->order_id)->lockForUpdate()->first();
+                if ($order) {
+                    app(PosCheckoutService::class)->cancelPendingQrisOrder($order);
+                }
+            }
+
+            return $lockedTx->fresh(['order', 'merchant']);
+        });
+    }
+
+    /**
+     * Batch-expire all overdue pending QRIS transactions and clean up unpaid orders.
+     */
+    public function expireOverduePendingTransactions(): int
+    {
+        $overdue = QrisTransaction::where('status', 'pending')
+            ->whereNotNull('expires_at')
+            ->where('expires_at', '<', now())
+            ->get();
+
+        $count = 0;
+        foreach ($overdue as $tx) {
+            $updated = $this->cancelOrExpireTransaction($tx, 'expired');
+            if ($updated->status === 'expired') {
+                $count++;
+            }
+        }
+
+        return $count;
     }
 
     /**
