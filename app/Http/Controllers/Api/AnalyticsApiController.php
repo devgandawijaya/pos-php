@@ -80,7 +80,10 @@ class AnalyticsApiController extends Controller
         $customStart = $request->query('start_date');
         $customEnd = $request->query('end_date');
         $storeId = $request->query('store_id') ?: null;
-        $limit = (int) $request->query('limit', 5);
+        $validated = $request->validate([
+            'limit' => ['sometimes', 'integer', 'min:1', 'max:50'],
+        ]);
+        $limit = (int) ($validated['limit'] ?? 5);
 
         $range = $this->analyticsService->resolveDateRange($period, $customStart, $customEnd);
 

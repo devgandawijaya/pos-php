@@ -223,6 +223,52 @@ class PosEngineTest extends TestCase
         ]);
     }
 
+    public function test_checkout_respects_stock_reserved_for_pending_qris_orders(): void
+    {
+        $pendingOrder = $this->checkoutService->createPendingQrisOrder([
+            'store_id' => $this->store->id,
+            'register_id' => $this->register->id,
+            'payment_method' => 'qris',
+            'items' => [
+                ['product_id' => $this->productA->id, 'quantity' => 45],
+            ],
+        ]);
+
+        $balance = StockBalance::where('warehouse_id', $this->warehouse->id)
+            ->where('product_id', $this->productA->id)
+            ->firstOrFail();
+        $this->assertEquals(45, (float) $balance->reserved_quantity);
+
+        try {
+            $this->checkoutService->checkout([
+                'store_id' => $this->store->id,
+                'register_id' => $this->register->id,
+                'payment_method' => 'cash',
+                'paid_amount' => 500000,
+                'items' => [
+                    ['product_id' => $this->productA->id, 'quantity' => 6],
+                ],
+            ]);
+            $this->fail('Checkout should not consume stock reserved for pending QRIS.');
+        } catch (DomainException $exception) {
+            $this->assertStringContainsString('Stok tidak mencukupi', $exception->getMessage());
+        }
+
+        $this->checkoutService->cancelPendingQrisOrder($pendingOrder);
+        $this->assertEquals(0, (float) $balance->fresh()->reserved_quantity);
+
+        $order = $this->checkoutService->checkout([
+            'store_id' => $this->store->id,
+            'register_id' => $this->register->id,
+            'payment_method' => 'cash',
+            'paid_amount' => 500000,
+            'items' => [
+                ['product_id' => $this->productA->id, 'quantity' => 6],
+            ],
+        ]);
+        $this->assertEquals('completed', $order->status);
+    }
+
     public function test_idempotency_prevents_duplicate_checkout(): void
     {
         $idempotencyKey = 'IDEM-TEST-12345';
@@ -324,5 +370,66 @@ class PosEngineTest extends TestCase
                 'status',
                 'order' => ['id', 'order_number', 'total_amount'],
             ]);
+    }
+
+    public function test_checkout_rejects_register_from_a_different_store(): void
+    {
+        $otherStore = Store::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Toko Cabang Lain',
+            'code' => 'CABANG-LAIN',
+        ]);
+        $otherRegister = Register::create([
+            'tenant_id' => $this->tenant->id,
+            'store_id' => $otherStore->id,
+            'name' => 'Kasir Cabang Lain',
+            'code' => 'REG-LAIN',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($this->cashier)
+            ->postJson('/pos/checkout', [
+                'store_id' => $this->store->id,
+                'register_id' => $otherRegister->id,
+                'payment_method' => 'cash',
+                'paid_amount' => 100000,
+                'items' => [
+                    ['product_id' => $this->productA->id, 'quantity' => 1],
+                ],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('register_id');
+    }
+
+    public function test_checkout_requires_reference_for_manual_qris_payment(): void
+    {
+        $this->actingAs($this->cashier)
+            ->postJson('/pos/checkout', [
+                'store_id' => $this->store->id,
+                'register_id' => $this->register->id,
+                'payment_method' => 'qris',
+                'paid_amount' => 55500,
+                'items' => [
+                    ['product_id' => $this->productA->id, 'quantity' => 1],
+                ],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('payment_reference');
+    }
+
+    public function test_cashier_cannot_apply_manual_transaction_discount(): void
+    {
+        $this->actingAs($this->cashier)
+            ->postJson('/pos/checkout', [
+                'store_id' => $this->store->id,
+                'register_id' => $this->register->id,
+                'payment_method' => 'cash',
+                'paid_amount' => 100000,
+                'discount_amount' => 1000,
+                'items' => [
+                    ['product_id' => $this->productA->id, 'quantity' => 1],
+                ],
+            ])
+            ->assertForbidden();
     }
 }

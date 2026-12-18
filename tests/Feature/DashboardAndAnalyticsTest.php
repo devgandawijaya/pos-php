@@ -242,6 +242,62 @@ class DashboardAndAnalyticsTest extends TestCase
         $this->assertEquals(55500, $kpis['aov']);
     }
 
+    public function test_sales_analytics_deduct_refunds_and_restocked_costs(): void
+    {
+        $this->actingAs($this->user);
+
+        $order = $this->checkoutService->checkout([
+            'store_id' => $this->storeA->id,
+            'register_id' => $this->register->id,
+            'payment_method' => 'cash',
+            'paid_amount' => 100000,
+            'items' => [
+                ['product_id' => $this->product1->id, 'quantity' => 2],
+            ],
+        ]);
+
+        $this->refundService->processRefund($order, [
+            'refund_method' => 'transfer',
+            'items' => [
+                [
+                    'order_item_id' => $order->items->first()->id,
+                    'quantity' => 1,
+                    'restock' => true,
+                    'condition' => 'good',
+                ],
+            ],
+        ], $this->user);
+
+        $range = $this->analyticsService->resolveDateRange('today');
+        $kpis = $this->analyticsService->getSummaryKpis(
+            tenantId: $this->tenant->id,
+            storeId: null,
+            startDate: $range['start'],
+            endDate: $range['end']
+        );
+        $trend = $this->analyticsService->getSalesTrend(
+            tenantId: $this->tenant->id,
+            storeId: null,
+            startDate: $range['start'],
+            endDate: $range['end']
+        );
+        $topProduct = $this->analyticsService->getTopProducts(
+            tenantId: $this->tenant->id,
+            storeId: null,
+            startDate: $range['start'],
+            endDate: $range['end'],
+            limit: 5
+        )[0];
+
+        $this->assertEquals(24400, $kpis['net_sales']);
+        $this->assertEquals(10000, $kpis['total_cogs']);
+        $this->assertEquals(14400, $kpis['gross_profit']);
+        $this->assertEquals(24400, end($trend)['sales']);
+        $this->assertEquals(10000, end($trend)['cogs']);
+        $this->assertEquals(1, $topProduct['quantity_sold']);
+        $this->assertEquals(20000, $topProduct['revenue']);
+    }
+
     public function test_sales_trend_time_series_data_aggregation(): void
     {
         $this->actingAs($this->user);

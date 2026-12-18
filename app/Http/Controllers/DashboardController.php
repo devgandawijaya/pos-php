@@ -111,17 +111,25 @@ class DashboardController extends Controller
 
         $range = $this->analyticsService->resolveDateRange($period, $customStart, $customEnd);
 
-        $csv = $this->analyticsService->generateSalesReportCsv(
-            tenantId: $tenantId,
-            storeId: $storeId,
-            startDate: $range['start'],
-            endDate: $range['end']
-        );
-
         $fileName = 'laporan-penjualan-'.now()->format('Ymd_His').'.csv';
 
-        return response()->streamDownload(function () use ($csv) {
-            echo $csv;
+        return response()->streamDownload(function () use ($tenantId, $storeId, $range) {
+            $output = fopen('php://output', 'wb');
+            if ($output === false) {
+                throw new \RuntimeException('Tidak dapat membuka stream laporan CSV.');
+            }
+
+            try {
+                $this->analyticsService->writeSalesReportCsv(
+                    output: $output,
+                    tenantId: $tenantId,
+                    storeId: $storeId,
+                    startDate: $range['start'],
+                    endDate: $range['end']
+                );
+            } finally {
+                fclose($output);
+            }
         }, $fileName, [
             'Content-Type' => 'text/csv; charset=UTF-8',
         ]);

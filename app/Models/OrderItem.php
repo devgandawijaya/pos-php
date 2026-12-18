@@ -15,6 +15,8 @@ class OrderItem extends Model
     protected $fillable = [
         'tenant_id',
         'order_id',
+        'warehouse_id',
+        'stock_reserved_quantity',
         'product_id',
         'product_variant_id',
         'product_name',
@@ -30,6 +32,7 @@ class OrderItem extends Model
 
     protected $casts = [
         'quantity' => 'decimal:2',
+        'stock_reserved_quantity' => 'decimal:2',
         'unit_cost' => 'decimal:2',
         'unit_price' => 'decimal:2',
         'discount_amount' => 'decimal:2',

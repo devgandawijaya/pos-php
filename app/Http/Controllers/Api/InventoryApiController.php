@@ -33,7 +33,7 @@ class InventoryApiController extends Controller
             $query->whereColumn('quantity', '<=', 'min_stock_alert');
         }
 
-        $balances = $query->paginate($request->input('per_page', 20));
+        $balances = $query->paginate($this->perPage($request, 20));
 
         return response()->json([
             'status' => 'success',
@@ -65,7 +65,7 @@ class InventoryApiController extends Controller
             $query->where('product_id', $productId);
         }
 
-        $movements = $query->orderByDesc('created_at')->paginate($request->input('per_page', 25));
+        $movements = $query->orderByDesc('created_at')->paginate($this->perPage($request, 25));
 
         return response()->json([
             'status' => 'success',
@@ -92,7 +92,7 @@ class InventoryApiController extends Controller
             $query->where('status', $status);
         }
 
-        $transfers = $query->orderByDesc('created_at')->paginate($request->input('per_page', 15));
+        $transfers = $query->orderByDesc('created_at')->paginate($this->perPage($request, 15));
 
         return response()->json([
             'status' => 'success',
@@ -115,7 +115,7 @@ class InventoryApiController extends Controller
             $query->where('status', $status);
         }
 
-        $pos = $query->orderByDesc('created_at')->paginate($request->input('per_page', 15));
+        $pos = $query->orderByDesc('created_at')->paginate($this->perPage($request, 15));
 
         return response()->json([
             'status' => 'success',
@@ -162,5 +162,14 @@ class InventoryApiController extends Controller
                 'message' => $e->getMessage(),
             ], 422);
         }
+    }
+
+    private function perPage(Request $request, int $default): int
+    {
+        $validated = $request->validate([
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        return (int) ($validated['per_page'] ?? $default);
     }
 }

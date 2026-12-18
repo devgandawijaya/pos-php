@@ -248,6 +248,7 @@ class QrisManagementTest extends TestCase
         // Order is pending_payment and stock is NOT deducted yet
         $this->assertDatabaseHas('orders', ['id' => $orderId, 'status' => 'pending_payment']);
         $this->assertEquals(50, (float) StockBalance::where('product_id', $this->product->id)->value('quantity'));
+        $this->assertEquals(2, (float) StockBalance::where('product_id', $this->product->id)->value('reserved_quantity'));
 
         // Pending status poll reports pending
         $this->actingAs($this->cashier)
@@ -275,8 +276,17 @@ class QrisManagementTest extends TestCase
             'reference_id' => $referenceId,
         ]);
 
-        // Valid signed webhook settles order to PAID, deducts stock, and credits MDR-netted balance
         $secret = config('services.qris.webhook_secret', 'pos_default_secret_token_123');
+        $mismatchedPayload = $payload;
+        $mismatchedPayload['event_id'] = 'EVT-QRIS-WRONG-AMOUNT';
+        $mismatchedPayload['amount'] = 40001;
+        $mismatchedSignature = hash_hmac('sha256', json_encode($mismatchedPayload), $secret);
+        $this->postJson('/api/v1/qris/webhook', $mismatchedPayload, ['X-Signature' => $mismatchedSignature])
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'Nominal webhook QRIS tidak sesuai dengan nominal transaksi.');
+        $this->assertDatabaseHas('orders', ['id' => $orderId, 'status' => 'pending_payment']);
+
+        // Valid signed webhook settles order to PAID, deducts stock, and credits MDR-netted balance
         $rawBody = json_encode($payload);
         $validSignature = hash_hmac('sha256', $rawBody, $secret);
 
@@ -288,6 +298,7 @@ class QrisManagementTest extends TestCase
         $this->assertDatabaseHas('orders', ['id' => $orderId, 'status' => 'paid']);
         $this->assertDatabaseHas('order_payments', ['order_id' => $orderId, 'status' => 'success', 'payment_channel' => 'GoPay']);
         $this->assertEquals(48, (float) StockBalance::where('product_id', $this->product->id)->value('quantity'));
+        $this->assertEquals(0, (float) StockBalance::where('product_id', $this->product->id)->value('reserved_quantity'));
 
         // MDR 0.7% on 40,000 = 280; net = 39,720
         $tx = QrisTransaction::where('reference_id', $referenceId)->firstOrFail();
@@ -311,6 +322,34 @@ class QrisManagementTest extends TestCase
 
         $this->assertEquals(39720.00, (float) $merchant->fresh()->available_balance);
         $this->assertCount(1, QrisWebhookLog::where('provider', 'mock')->where('event_id', 'EVT-QRIS-1001')->get());
+    }
+
+    public function test_cancelling_pending_qris_releases_reserved_stock(): void
+    {
+        $this->createActiveMerchant();
+
+        $chargeResponse = $this->actingAs($this->cashier)
+            ->withSession(['active_store_id' => $this->store->id])
+            ->postJson('/pos/qris/charge', [
+                'store_id' => $this->store->id,
+                'register_id' => $this->register->id,
+                'payment_method' => 'qris',
+                'items' => [
+                    ['product_id' => $this->product->id, 'quantity' => 3],
+                ],
+            ]);
+
+        $chargeResponse->assertOk()->assertJsonPath('status', 'success');
+        $referenceId = $chargeResponse->json('qris_transaction.reference_id');
+        $this->assertEquals(3, (float) StockBalance::where('product_id', $this->product->id)->value('reserved_quantity'));
+
+        $this->actingAs($this->cashier)
+            ->withSession(['active_store_id' => $this->store->id])
+            ->postJson("/pos/qris/cancel/{$referenceId}")
+            ->assertOk();
+
+        $this->assertEquals(0, (float) StockBalance::where('product_id', $this->product->id)->value('reserved_quantity'));
+        $this->assertEquals(50, (float) StockBalance::where('product_id', $this->product->id)->value('quantity'));
     }
 
     public function test_static_qris_payment_and_bank_settlement_withdrawal(): void
@@ -481,6 +520,7 @@ class QrisManagementTest extends TestCase
 
         $refPaid = $charge3->json('qris_transaction.reference_id');
         $orderPaidId = $charge3->json('order.id');
+        $grossAmount = (float) QrisTransaction::where('reference_id', $refPaid)->value('gross_amount');
 
         // Simulate another cashier depleting stock to 2 before webhook arrives
         StockBalance::where('product_id', $this->product->id)->update(['quantity' => 2]);
@@ -489,19 +529,21 @@ class QrisManagementTest extends TestCase
             'event_id' => 'EVT-RACE-PAID-1',
             'provider' => 'mock',
             'reference_id' => $refPaid,
-            'amount' => 100000,
+            'amount' => $grossAmount,
             'status' => 'paid',
             'issuer_name' => 'OVO',
         ];
         $secret = config('services.qris.webhook_secret', 'pos_default_secret_token_123');
         $sig = hash_hmac('sha256', json_encode($paidPayload), $secret);
 
-        $this->postJson('/api/v1/qris/webhook', $paidPayload, ['X-Signature' => $sig])
-            ->assertOk()
-            ->assertJsonPath('result.qris_status', 'paid');
+        $webhookResponse = $this->postJson('/api/v1/qris/webhook', $paidPayload, ['X-Signature' => $sig]);
+        $this->assertSame(200, $webhookResponse->status(), $webhookResponse->getContent());
+        $webhookResponse->assertJsonPath('result.qris_status', 'paid');
 
         $this->assertDatabaseHas('orders', ['id' => $orderPaidId, 'status' => 'paid']);
         $this->assertEquals(99300.00, (float) $merchant->fresh()->available_balance);
+        $this->assertEquals(-3, (float) StockBalance::where('product_id', $this->product->id)->value('quantity'));
+        $this->assertEquals(0, (float) StockBalance::where('product_id', $this->product->id)->value('reserved_quantity'));
 
         // Full refund marks QrisTransaction as refunded and reverses available_balance
         $orderPaid = Order::with('items')->findOrFail($orderPaidId);

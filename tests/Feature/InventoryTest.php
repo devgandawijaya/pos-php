@@ -356,5 +356,10 @@ class InventoryTest extends TestCase
                     '*' => ['id', 'movement_type', 'quantity_change', 'balance_before', 'balance_after'],
                 ],
             ]);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson('/api/v1/inventory/balances?per_page=101')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('per_page');
     }
 }

@@ -3,11 +3,9 @@
 namespace App\Services;
 
 use App\Models\Order;
-use App\Models\OrderItem;
-use App\Models\OrderPayment;
-use App\Models\OrderRefund;
 use App\Models\Store;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class AnalyticsService
@@ -107,8 +105,6 @@ class AnalyticsService
         $grossSales = (float) ($currentAgg->gross_sales ?? 0);
         $totalDiscounts = (float) ($currentAgg->total_discounts ?? 0);
         $netSales = (float) ($currentAgg->net_sales ?? 0);
-        $averageOrderValue = $totalOrdersCount > 0 ? round($netSales / $totalOrdersCount, 2) : 0;
-
         $totalCogs = 0.0;
         if ($totalOrdersCount > 0) {
             $totalCogs = (float) (DB::table('order_items')
@@ -121,11 +117,9 @@ class AnalyticsService
                 ->value('total_cogs') ?? 0);
         }
 
-        $grossProfit = max(0, $netSales - $totalCogs);
-        $profitMargin = $netSales > 0 ? round(($grossProfit / $netSales) * 100, 1) : 0;
-
         $refundAgg = DB::table('order_refunds')
             ->where('tenant_id', $tenantId)
+            ->where('status', 'completed')
             ->whereBetween('created_at', [$startDate, $endDate])
             ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
             ->selectRaw('COUNT(*) as refund_count, COALESCE(SUM(total_refund_amount), 0) as total_refund_amount')
@@ -133,6 +127,11 @@ class AnalyticsService
 
         $refundCount = (int) ($refundAgg->refund_count ?? 0);
         $totalRefundAmount = (float) ($refundAgg->total_refund_amount ?? 0);
+        $netSales -= $totalRefundAmount;
+        $totalCogs -= $this->getRestockedCost($tenantId, $storeId, $startDate, $endDate);
+        $averageOrderValue = $totalOrdersCount > 0 ? round($netSales / $totalOrdersCount, 2) : 0;
+        $grossProfit = $netSales - $totalCogs;
+        $profitMargin = $netSales > 0 ? round(($grossProfit / $netSales) * 100, 1) : 0;
 
         $growth = [
             'net_sales' => 0,
@@ -151,6 +150,13 @@ class AnalyticsService
 
             $prevNetSales = (float) ($prevAgg->net_sales ?? 0);
             $prevOrdersCount = (int) ($prevAgg->total_orders ?? 0);
+            $prevRefundAmount = (float) DB::table('order_refunds')
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'completed')
+                ->whereBetween('created_at', [$prevStartDate, $prevEndDate])
+                ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
+                ->sum('total_refund_amount');
+            $prevNetSales -= $prevRefundAmount;
 
             $prevCogs = 0.0;
             if ($prevOrdersCount > 0) {
@@ -163,7 +169,8 @@ class AnalyticsService
                     ->selectRaw('COALESCE(SUM(order_items.quantity * order_items.unit_cost), 0) as total_cogs')
                     ->value('total_cogs') ?? 0);
             }
-            $prevGrossProfit = max(0, $prevNetSales - $prevCogs);
+            $prevCogs -= $this->getRestockedCost($tenantId, $storeId, $prevStartDate, $prevEndDate);
+            $prevGrossProfit = $prevNetSales - $prevCogs;
 
             if ($prevNetSales > 0) {
                 $growth['net_sales'] = round((($netSales - $prevNetSales) / $prevNetSales) * 100, 1);
@@ -221,21 +228,32 @@ class AnalyticsService
             ->get()
             ->keyBy('day');
 
+        $dailyRefunds = DB::table('order_refunds')
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'completed')
+            ->whereBetween('created_at', [$startDate, $endDate])
+            ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
+            ->selectRaw('DATE(created_at) as day, COALESCE(SUM(total_refund_amount), 0) as refunds')
+            ->groupByRaw('DATE(created_at)')
+            ->get()
+            ->keyBy('day');
+        $dailyReturnedCogs = $this->restockedCostByDay($tenantId, $storeId, $startDate, $endDate);
+
         $grouped = [];
         $cursor = $startDate->copy()->startOfDay();
         $endDay = $endDate->copy()->startOfDay();
 
         while ($cursor->lte($endDay)) {
             $key = $cursor->format('Y-m-d');
-            $sales = (float) ($dailyOrders[$key]->sales ?? 0);
-            $cogs = (float) ($dailyCogs[$key]->cogs ?? 0);
+            $sales = (float) ($dailyOrders[$key]->sales ?? 0) - (float) ($dailyRefunds[$key]->refunds ?? 0);
+            $cogs = (float) ($dailyCogs[$key]->cogs ?? 0) - (float) ($dailyReturnedCogs[$key]->cogs ?? 0);
 
             $grouped[] = [
                 'date' => $key,
                 'label' => $cursor->translatedFormat('d M'),
                 'sales' => $sales,
                 'cogs' => $cogs,
-                'profit' => max(0, $sales - $cogs),
+                'profit' => $sales - $cogs,
                 'orders' => (int) ($dailyOrders[$key]->orders ?? 0),
             ];
             $cursor->addDay();
@@ -269,26 +287,43 @@ class AnalyticsService
                 DB::raw('SUM(order_items.quantity * order_items.unit_cost) as total_cost')
             )
             ->groupBy('order_items.product_id', 'order_items.product_name', 'order_items.product_sku')
-            ->orderByDesc('total_qty')
-            ->limit($limit)
             ->get();
 
-        return $items->map(function ($item, $index) {
-            $revenue = (float) $item->total_revenue;
-            $cost = (float) $item->total_cost;
-            $profit = max(0, $revenue - $cost);
+        $refundItems = DB::table('order_refund_items')
+            ->join('order_refunds', 'order_refund_items.order_refund_id', '=', 'order_refunds.id')
+            ->join('order_items', 'order_refund_items.order_item_id', '=', 'order_items.id')
+            ->where('order_refunds.tenant_id', $tenantId)
+            ->where('order_refunds.status', 'completed')
+            ->whereBetween('order_refunds.created_at', [$startDate, $endDate])
+            ->when($storeId, fn ($q) => $q->where('order_refunds.store_id', $storeId))
+            ->selectRaw('order_refund_items.product_id, SUM(order_refund_items.quantity) as refunded_qty, SUM(order_refund_items.refund_amount) as refund_amount, SUM(CASE WHEN order_refund_items.restock THEN order_refund_items.quantity * order_items.unit_cost ELSE 0 END) as returned_cogs')
+            ->groupBy('order_refund_items.product_id')
+            ->get()
+            ->keyBy('product_id');
+
+        return $items->map(function ($item) use ($refundItems) {
+            $refund = $refundItems[$item->product_id] ?? null;
+            $quantitySold = max(0, (float) $item->total_qty - (float) ($refund->refunded_qty ?? 0));
+            $revenue = max(0, (float) $item->total_revenue - (float) ($refund->refund_amount ?? 0));
+            $cost = max(0, (float) $item->total_cost - (float) ($refund->returned_cogs ?? 0));
+            $profit = $revenue - $cost;
 
             return [
-                'rank' => $index + 1,
                 'product_id' => $item->product_id,
                 'name' => $item->product_name,
                 'sku' => $item->product_sku,
-                'quantity_sold' => (float) $item->total_qty,
+                'quantity_sold' => $quantitySold,
                 'revenue' => $revenue,
                 'profit' => $profit,
                 'margin' => $revenue > 0 ? round(($profit / $revenue) * 100, 1) : 0,
             ];
-        })->toArray();
+        })
+            ->filter(fn ($item) => $item['quantity_sold'] > 0)
+            ->sortByDesc('quantity_sold')
+            ->take($limit)
+            ->values()
+            ->map(fn ($item, $index) => ['rank' => $index + 1] + $item)
+            ->toArray();
     }
 
     /**
@@ -369,6 +404,15 @@ class AnalyticsService
             ->get()
             ->keyBy('store_id');
 
+        $refundsByStore = DB::table('order_refunds')
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'completed')
+            ->whereBetween('created_at', [$startDate, $endDate])
+            ->selectRaw('store_id, COALESCE(SUM(total_refund_amount), 0) as total_refunds')
+            ->groupBy('store_id')
+            ->get()
+            ->keyBy('store_id');
+
         $cogsByStore = DB::table('order_items')
             ->join('orders', 'order_items.order_id', '=', 'orders.id')
             ->where('orders.tenant_id', $tenantId)
@@ -379,12 +423,26 @@ class AnalyticsService
             ->get()
             ->keyBy('store_id');
 
+        $returnedCogsByStore = DB::table('order_refund_items')
+            ->join('order_refunds', 'order_refund_items.order_refund_id', '=', 'order_refunds.id')
+            ->join('order_items', 'order_refund_items.order_item_id', '=', 'order_items.id')
+            ->where('order_refunds.tenant_id', $tenantId)
+            ->where('order_refunds.status', 'completed')
+            ->where('order_refund_items.restock', true)
+            ->whereBetween('order_refunds.created_at', [$startDate, $endDate])
+            ->selectRaw('order_refunds.store_id, COALESCE(SUM(order_refund_items.quantity * order_items.unit_cost), 0) as returned_cogs')
+            ->groupBy('order_refunds.store_id')
+            ->get()
+            ->keyBy('store_id');
+
         $results = [];
 
         foreach ($stores as $store) {
-            $totalSales = (float) ($salesByStore[$store->id]->total_sales ?? 0);
+            $totalSales = (float) ($salesByStore[$store->id]->total_sales ?? 0)
+                - (float) ($refundsByStore[$store->id]->total_refunds ?? 0);
             $ordersCount = (int) ($salesByStore[$store->id]->orders_count ?? 0);
-            $cogs = (float) ($cogsByStore[$store->id]->total_cogs ?? 0);
+            $cogs = (float) ($cogsByStore[$store->id]->total_cogs ?? 0)
+                - (float) ($returnedCogsByStore[$store->id]->returned_cogs ?? 0);
 
             $results[] = [
                 'store_id' => $store->id,
@@ -392,7 +450,7 @@ class AnalyticsService
                 'code' => $store->code,
                 'sales' => $totalSales,
                 'orders_count' => $ordersCount,
-                'profit' => max(0, $totalSales - $cogs),
+                'profit' => $totalSales - $cogs,
             ];
         }
 
@@ -420,12 +478,22 @@ class AnalyticsService
             ->get()
             ->keyBy('hour');
 
+        $hourlyRefunds = DB::table('order_refunds')
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'completed')
+            ->whereBetween('created_at', [$startDate, $endDate])
+            ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
+            ->selectRaw('CAST(EXTRACT(HOUR FROM created_at) AS INTEGER) as hour, COALESCE(SUM(total_refund_amount), 0) as refunds')
+            ->groupByRaw('CAST(EXTRACT(HOUR FROM created_at) AS INTEGER)')
+            ->get()
+            ->keyBy('hour');
+
         $hours = [];
         for ($h = 0; $h < 24; $h++) {
             $hours[] = [
                 'hour' => $h,
                 'label' => sprintf('%02d:00', $h),
-                'sales' => (float) ($hourlyRows[$h]->sales ?? 0),
+                'sales' => (float) ($hourlyRows[$h]->sales ?? 0) - (float) ($hourlyRefunds[$h]->refunds ?? 0),
                 'orders' => (int) ($hourlyRows[$h]->orders ?? 0),
             ];
         }
@@ -434,24 +502,26 @@ class AnalyticsService
     }
 
     /**
-     * Generate CSV content for sales report export.
+     * Write sales report rows directly to the response stream.
+     *
+     * @param  resource  $output
      */
-    public function generateSalesReportCsv(
+    public function writeSalesReportCsv(
+        mixed $output,
         string $tenantId,
         ?string $storeId,
         Carbon $startDate,
         Carbon $endDate
-    ): string {
+    ): void {
         $query = Order::where('tenant_id', $tenantId)
             ->whereBetween('created_at', [$startDate, $endDate])
             ->with(['store:id,name,code', 'cashier:id,name', 'customer:id,name,phone'])
+            ->withSum(['refunds' => fn ($query) => $query->where('status', 'completed')], 'total_refund_amount')
             ->orderByDesc('created_at');
 
         if ($storeId) {
             $query->where('store_id', $storeId);
         }
-
-        $output = fopen('php://temp', 'r+');
 
         fputcsv($output, [
             'Nomor Faktur',
@@ -464,6 +534,8 @@ class AnalyticsService
             'Diskon (Rp)',
             'PPN (Rp)',
             'Total Tagihan (Rp)',
+            'Total Refund (Rp)',
+            'Net Setelah Refund (Rp)',
             'Status',
         ]);
 
@@ -479,14 +551,49 @@ class AnalyticsService
                 number_format((float) $order->discount_amount, 2, '.', ''),
                 number_format((float) $order->tax_amount, 2, '.', ''),
                 number_format((float) $order->total_amount, 2, '.', ''),
+                number_format((float) ($order->refunds_sum_total_refund_amount ?? 0), 2, '.', ''),
+                number_format((float) $order->total_amount - (float) ($order->refunds_sum_total_refund_amount ?? 0), 2, '.', ''),
                 ucfirst($order->status),
             ]);
         }
 
-        rewind($output);
-        $csvContent = stream_get_contents($output);
-        fclose($output);
+    }
 
-        return $csvContent ?: '';
+    private function getRestockedCost(
+        string $tenantId,
+        ?string $storeId,
+        Carbon $startDate,
+        Carbon $endDate
+    ): float {
+        return (float) (DB::table('order_refund_items')
+            ->join('order_refunds', 'order_refund_items.order_refund_id', '=', 'order_refunds.id')
+            ->join('order_items', 'order_refund_items.order_item_id', '=', 'order_items.id')
+            ->where('order_refunds.tenant_id', $tenantId)
+            ->where('order_refunds.status', 'completed')
+            ->where('order_refund_items.restock', true)
+            ->whereBetween('order_refunds.created_at', [$startDate, $endDate])
+            ->when($storeId, fn ($q) => $q->where('order_refunds.store_id', $storeId))
+            ->selectRaw('COALESCE(SUM(order_refund_items.quantity * order_items.unit_cost), 0) as returned_cogs')
+            ->value('returned_cogs') ?? 0);
+    }
+
+    private function restockedCostByDay(
+        string $tenantId,
+        ?string $storeId,
+        Carbon $startDate,
+        Carbon $endDate
+    ): Collection {
+        return DB::table('order_refund_items')
+            ->join('order_refunds', 'order_refund_items.order_refund_id', '=', 'order_refunds.id')
+            ->join('order_items', 'order_refund_items.order_item_id', '=', 'order_items.id')
+            ->where('order_refunds.tenant_id', $tenantId)
+            ->where('order_refunds.status', 'completed')
+            ->where('order_refund_items.restock', true)
+            ->whereBetween('order_refunds.created_at', [$startDate, $endDate])
+            ->when($storeId, fn ($q) => $q->where('order_refunds.store_id', $storeId))
+            ->selectRaw('DATE(order_refunds.created_at) as day, COALESCE(SUM(order_refund_items.quantity * order_items.unit_cost), 0) as cogs')
+            ->groupByRaw('DATE(order_refunds.created_at)')
+            ->get()
+            ->keyBy('day');
     }
 }

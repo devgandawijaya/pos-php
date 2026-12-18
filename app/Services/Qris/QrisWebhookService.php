@@ -83,6 +83,16 @@ class QrisWebhookService
                     ->first();
             }
 
+            $reportedAmount = $payload['amount'] ?? $payload['gross_amount'] ?? null;
+            if (
+                $transaction
+                && $normalizedStatus === 'paid'
+                && $reportedAmount !== null
+                && abs((float) $reportedAmount - (float) $transaction->gross_amount) >= 0.01
+            ) {
+                throw new DomainException('Nominal webhook QRIS tidak sesuai dengan nominal transaksi.');
+            }
+
             $merchant = null;
             if ($transaction) {
                 $merchant = StoreQrisMerchant::where('id', $transaction->store_qris_merchant_id)
@@ -124,12 +134,12 @@ class QrisWebhookService
             } elseif ($transaction && in_array($normalizedStatus, ['expired', 'failed'], true) && $transaction->status === 'pending') {
                 $transaction->update(['status' => $normalizedStatus]);
                 if ($transaction->order_id) {
-                    OrderPayment::where('order_id', $transaction->order_id)
-                        ->where('gateway_transaction_id', $transaction->reference_id)
-                        ->update(['status' => 'failed']);
-                    Order::where('id', $transaction->order_id)
-                        ->where('status', 'pending_payment')
-                        ->update(['status' => 'cancelled']);
+                    $order = Order::where('id', $transaction->order_id)
+                        ->lockForUpdate()
+                        ->first();
+                    if ($order) {
+                        app(PosCheckoutService::class)->cancelPendingQrisOrder($order);
+                    }
                 }
             }
 
@@ -177,6 +187,10 @@ class QrisWebhookService
         array $payload
     ): QrisTransaction {
         if ($transaction->status === 'paid') {
+            return $transaction;
+        }
+
+        if ($transaction->status !== 'pending') {
             return $transaction;
         }
 

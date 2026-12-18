@@ -68,10 +68,12 @@ class InventoryService
 
             $balanceBefore = (float) $balance->quantity;
             $balanceAfter = $balanceBefore + $quantityChange;
+            $availableAfter = $balanceAfter - (float) $balance->reserved_quantity;
 
-            if ($balanceAfter < 0 && ! $allowNegative && $product->track_inventory) {
+            if ($availableAfter < 0 && ! $allowNegative && $product->track_inventory) {
+                $availableBefore = max(0, $balanceBefore - (float) $balance->reserved_quantity);
                 throw new DomainException(
-                    "Stok tidak mencukupi untuk {$product->name} (SKU: {$product->sku}). Stok saat ini: {$balanceBefore}, diminta: ".abs($quantityChange)
+                    "Stok tidak mencukupi untuk {$product->name} (SKU: {$product->sku}). Stok tersedia: {$availableBefore}, diminta: ".abs($quantityChange)
                 );
             }
 

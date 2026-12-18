@@ -22,6 +22,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -79,6 +80,7 @@ class PosController extends Controller
         if ($warehouse) {
             $balances = StockBalance::where('warehouse_id', $warehouse->id)
                 ->whereIn('product_id', $products->pluck('id'))
+                ->selectRaw('product_id, quantity - reserved_quantity as quantity')
                 ->pluck('quantity', 'product_id');
             $stockMap = $balances->toArray();
         }
@@ -198,7 +200,7 @@ class PosController extends Controller
         QrisPaymentService $qrisService
     ): JsonResponse {
         $user = $request->user();
-        $validated = $this->validateCheckoutPayload($request);
+        $validated = $this->validateCheckoutPayload($request, qrisCharge: true);
 
         if (! $user->canAccessStore($validated['store_id'])) {
             return response()->json([
@@ -218,7 +220,17 @@ class PosController extends Controller
                 idempotencyKey: $validated['idempotency_key'] ?? null
             );
 
-            $qrisTx = $order->qrisTransaction ?: $qrisService->createDynamicQrisForOrder($order, $merchant);
+            if ($order->status !== 'pending_payment' || $order->payment_method !== 'qris') {
+                throw new DomainException('Idempotency key sudah digunakan untuk transaksi lain.');
+            }
+
+            try {
+                $qrisTx = $order->qrisTransaction ?: $qrisService->createDynamicQrisForOrder($order, $merchant);
+            } catch (DomainException $e) {
+                $checkoutService->cancelPendingQrisOrder($order);
+
+                throw $e;
+            }
             $qrSvgDataUri = $qrisService->renderQrSvgDataUri($qrisTx->qr_payload);
 
             return response()->json([
@@ -326,14 +338,28 @@ class PosController extends Controller
         ]);
     }
 
-    private function validateCheckoutPayload(Request $request): array
+    private function validateCheckoutPayload(Request $request, bool $qrisCharge = false): array
     {
         $tenantId = $request->user()->tenant_id;
+        $storeId = $request->input('store_id');
+        $registerId = $request->input('register_id');
 
-        return $request->validate([
+        $registerRule = Rule::exists('registers', 'id')
+            ->where('tenant_id', $tenantId)
+            ->where('store_id', $storeId);
+        $shiftRule = Rule::exists('shifts', 'id')
+            ->where('tenant_id', $tenantId)
+            ->where('store_id', $storeId)
+            ->where('status', 'open');
+
+        if ($registerId) {
+            $shiftRule->where('register_id', $registerId);
+        }
+
+        $validated = $request->validate([
             'store_id' => ['required', 'uuid', Rule::exists('stores', 'id')->where('tenant_id', $tenantId)],
-            'register_id' => ['nullable', 'uuid', Rule::exists('registers', 'id')->where('tenant_id', $tenantId)],
-            'shift_id' => ['nullable', 'uuid', Rule::exists('shifts', 'id')->where('tenant_id', $tenantId)],
+            'register_id' => ['nullable', 'uuid', $registerRule],
+            'shift_id' => ['nullable', 'uuid', $shiftRule],
             'customer_id' => ['nullable', 'uuid', Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
             'coupon_code' => ['nullable', 'string', 'max:50'],
             'payment_method' => ['nullable', 'string', 'in:cash,qris,debit,credit,transfer,split'],
@@ -359,6 +385,52 @@ class PosController extends Controller
             'items.*.discount_amount' => ['nullable', 'numeric', 'min:0'],
             'items.*.notes' => ['nullable', 'string', 'max:255'],
         ]);
+
+        if ($qrisCharge && ($validated['payment_method'] ?? null) !== 'qris') {
+            throw ValidationException::withMessages([
+                'payment_method' => ['Endpoint ini hanya digunakan untuk membuat pembayaran QRIS dinamis.'],
+            ]);
+        }
+
+        if (! $qrisCharge) {
+            $hasSplitPayments = ! empty($validated['payments']);
+            if (($validated['payment_method'] ?? null) === 'split' && ! $hasSplitPayments) {
+                throw ValidationException::withMessages([
+                    'payments' => ['Rincian pembayaran wajib diisi untuk transaksi split.'],
+                ]);
+            }
+
+            if ($hasSplitPayments && ($validated['payment_method'] ?? null) !== 'split') {
+                throw ValidationException::withMessages([
+                    'payment_method' => ['Pilih metode split untuk mengirim beberapa pembayaran.'],
+                ]);
+            }
+
+            if (($validated['payment_method'] ?? null) === 'qris' && blank($validated['payment_reference'] ?? null)) {
+                throw ValidationException::withMessages([
+                    'payment_reference' => ['Nomor referensi wajib diisi untuk konfirmasi QRIS manual.'],
+                ]);
+            }
+
+            foreach ($validated['payments'] ?? [] as $index => $payment) {
+                if ($payment['payment_method'] === 'qris' && blank($payment['reference_number'] ?? null)) {
+                    throw ValidationException::withMessages([
+                        "payments.{$index}.reference_number" => ['Nomor referensi wajib diisi untuk pembayaran QRIS manual.'],
+                    ]);
+                }
+            }
+        }
+
+        $hasManualDiscount = (float) ($validated['discount_amount'] ?? 0) > 0;
+        foreach ($validated['items'] as $item) {
+            $hasManualDiscount = $hasManualDiscount || (float) ($item['discount_amount'] ?? 0) > 0;
+        }
+
+        if ($hasManualDiscount && ! $request->user()->hasPermissionTo('pos.discount.override')) {
+            abort(403, 'Anda tidak memiliki izin untuk memberikan diskon manual.');
+        }
+
+        return $validated;
     }
 
     /**
